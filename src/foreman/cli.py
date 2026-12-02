@@ -1,0 +1,185 @@
+"""foreman: run, export, rerun, and housekeeping commands."""
+
+from __future__ import annotations
+
+import logging
+from datetime import datetime
+from pathlib import Path
+from typing import Annotated
+
+import typer
+from rich.console import Console
+from rich.table import Table
+
+from foreman import db
+from foreman.config import ROOT, get_settings
+from foreman.context import Context
+from foreman.stages import export as export_stage
+from foreman.stages import input as input_stage
+from foreman.worker import STAGE_NAMES, drain_queue, rerun
+
+app = typer.Typer(add_completion=False, help="Find owner-level contacts for trade companies.")
+console = Console()
+
+
+@app.callback()
+def main(verbose: Annotated[bool, typer.Option("--verbose", "-v")] = False) -> None:
+    logging.basicConfig(
+        level=logging.DEBUG if verbose else logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+        datefmt="%H:%M:%S",
+    )
+    for noisy in ("httpx", "httpcore", "anthropic"):
+        logging.getLogger(noisy).setLevel(logging.WARNING)
+
+
+def _default_export_path() -> Path:
+    return ROOT / "exports" / f"foreman-{datetime.now():%Y%m%d-%H%M}.csv"
+
+
+@app.command()
+def migrate() -> None:
+    """Apply pending SQL migrations."""
+    with db.connection() as conn:
+        applied = db.migrate(conn)
+    console.print(f"applied: {', '.join(applied)}" if applied else "schema up to date")
+
+
+@app.command()
+def run(
+    csv_path: Annotated[Path | None, typer.Option("--csv", help="CSV with a url column")] = None,
+    places: Annotated[str | None, typer.Option("--places", help='e.g. "HVAC contractors"')] = None,
+    county: Annotated[str | None, typer.Option(help='e.g. "Morris County, NJ"')] = None,
+    trade: Annotated[str | None, typer.Option(help="Trade for CSV rows without one")] = None,
+    state: Annotated[str | None, typer.Option(help="State for CSV rows without one")] = None,
+    workers: Annotated[int, typer.Option(min=1, max=16)] = 4,
+    limit: Annotated[int | None, typer.Option(help="Process at most N companies")] = None,
+    max_places: Annotated[int, typer.Option(help="Places results cap (max 60)")] = 60,
+    out: Annotated[Path | None, typer.Option(help="Export path")] = None,
+    no_export: Annotated[bool, typer.Option("--no-export")] = False,
+) -> None:
+    """Load companies (CSV or Places), enrich everything pending, export a CSV."""
+    if places and not county:
+        raise typer.BadParameter("--places needs --county")
+    with db.connection() as conn:
+        db.migrate(conn)
+        companies: list[input_stage.CompanyIn] = []
+        if csv_path:
+            companies += input_stage.read_csv(csv_path, trade=trade, county=county, state=state)
+        if places:
+            companies += input_stage.from_places(Context(conn=conn), places, county,
+                                                 max_results=max_places)
+        if companies:
+            s = input_stage.ingest(conn, companies)
+            console.print(f"input: {s.inserted} new, {s.merged} already known, {s.skipped} skipped")
+    stats = drain_queue(workers=workers, limit=limit)
+    console.print(f"enriched: {stats.done} done, {stats.failed} failed")
+    for err in stats.errors[:20]:
+        console.print(f"  [red]failed[/red] {err}")
+    if not no_export:
+        export(out=out or _default_export_path())
+
+
+@app.command()
+def export(
+    out: Annotated[Path | None, typer.Option(help="Output CSV path")] = None,
+    min_confidence: Annotated[float, typer.Option(min=0, max=1)] = 0.0,
+    verified_only: Annotated[bool, typer.Option("--verified-only")] = False,
+    trade: Annotated[str | None, typer.Option()] = None,
+    county: Annotated[str | None, typer.Option()] = None,
+) -> None:
+    """Export done companies to CSV. Suppressed contacts are never exported."""
+    filters = export_stage.ExportFilters(min_confidence, verified_only, trade, county)
+    with db.connection() as conn:
+        data = export_stage.rows(conn, filters)
+    path = export_stage.write_csv(out or _default_export_path(), data)
+    console.print(f"exported {len(data)} rows to {path}")
+
+
+@app.command(name="rerun")
+def rerun_cmd(
+    stage: Annotated[str, typer.Option(help=f"One of: {', '.join(STAGE_NAMES)}")],
+    domain: Annotated[list[str] | None, typer.Option(help="Only these domains")] = None,
+    status: Annotated[str, typer.Option(help="Which companies when no --domain")] = "done",
+) -> None:
+    """Re-run a stage and everything after it, from cached HTML."""
+    with db.connection() as conn:
+        if domain:
+            ids = [r["id"] for r in conn.execute(
+                "SELECT id FROM companies WHERE domain = ANY(%s)", (domain,))]
+        else:
+            ids = [r["id"] for r in conn.execute(
+                "SELECT id FROM companies WHERE status=%s ORDER BY id", (status,))]
+    stats = rerun(stage, ids)
+    console.print(f"rerun {stage}: {stats.done} done, {stats.failed} failed")
+
+
+@app.command()
+def retry() -> None:
+    """Send failed companies (under the attempt limit) back to pending."""
+    with db.connection() as conn:
+        n = conn.execute(
+            "UPDATE companies SET status='pending', updated_at=now()"
+            " WHERE status='failed' AND attempts < %s",
+            (get_settings().max_attempts,),
+        ).rowcount
+    console.print(f"{n} companies back to pending")
+
+
+@app.command()
+def suppress(value: Annotated[str, typer.Argument(help="Email or phone to suppress")]) -> None:
+    """Flag a contact so it is never exported again (opt-outs, removal requests)."""
+    with db.connection() as conn:
+        n = conn.execute(
+            "UPDATE contacts SET suppressed=true, is_best=false, updated_at=now()"
+            " WHERE lower(value)=lower(%s)",
+            (value.strip(),),
+        ).rowcount
+    console.print(f"suppressed {n} contact row(s)" if n else "no matching contact found")
+
+
+@app.command()
+def status() -> None:
+    """Queue counts, hit rates, and cost per company."""
+    with db.connection() as conn:
+        counts = conn.execute(
+            "SELECT status, count(*) n FROM companies GROUP BY status ORDER BY status"
+        ).fetchall()
+        rates = conn.execute(
+            """
+            SELECT count(*) AS done,
+                   count(*) FILTER (WHERE EXISTS (SELECT 1 FROM people p
+                        WHERE p.company_id=c.id AND p.is_primary)) AS owner_name,
+                   count(*) FILTER (WHERE EXISTS (SELECT 1 FROM contacts e
+                        WHERE e.company_id=c.id AND e.type='email' AND e.is_best
+                          AND e.verification_status='valid')) AS verified_email,
+                   count(*) FILTER (WHERE EXISTS (SELECT 1 FROM contacts e
+                        WHERE e.company_id=c.id AND e.is_best)) AS any_contact
+              FROM companies c WHERE status='done'
+            """
+        ).fetchone()
+        cost = conn.execute(
+            "SELECT provider, sum(cost_usd) usd, count(DISTINCT company_id) companies"
+            " FROM api_usage GROUP BY provider ORDER BY provider"
+        ).fetchall()
+    t = Table("status", "companies")
+    for r in counts:
+        t.add_row(r["status"], str(r["n"]))
+    console.print(t)
+    done = rates["done"] or 0
+    if done:
+        def pct(k: str) -> str:
+            return f"{rates[k]}/{done} ({100 * rates[k] / done:.0f}%)"
+
+        console.print(f"owner name found:  {pct('owner_name')}  (target 80%)")
+        console.print(f"verified email:    {pct('verified_email')}  (target 50%)")
+        console.print(f"any usable contact:{pct('any_contact')}  (target 85%)")
+    total = sum(float(r["usd"]) for r in cost)
+    for r in cost:
+        console.print(f"cost {r['provider']}: ${float(r['usd']):.4f}")
+    if done:
+        console.print(f"cost per done company: ${total / done:.4f}  (target < $0.10)")
+
+
+if __name__ == "__main__":
+    app()
