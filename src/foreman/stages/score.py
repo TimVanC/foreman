@@ -50,10 +50,12 @@ def person_score(role: str | None, confidence: float, n_sources: int,
     """is_decision_maker=False (e.g. a founder who retired decades ago) caps the role weight;
     None (records sources, older extractions) leaves it alone."""
     weight = role_weight(role)
-    if is_decision_maker is False:
-        weight = min(weight, NOT_DECISION_MAKER_CAP)
     bonus = CORROBORATION_BONUS * max(0, n_sources - 1)
-    return round(min(1.0, weight * max(0.0, min(1.0, confidence)) + bonus), 3)
+    score = min(1.0, weight * max(0.0, min(1.0, confidence)) + bonus)
+    if is_decision_maker is False:
+        # Being mentioned on many pages never turns a retired founder into a lead.
+        score = min(score, NOT_DECISION_MAKER_CAP)
+    return round(score, 3)
 
 
 @dataclass

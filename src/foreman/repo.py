@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from foreman.db import Conn
@@ -56,23 +57,66 @@ def upsert_person(
         INSERT INTO people (company_id, full_name, first_name, last_name, role, confidence,
                             evidence, is_decision_maker)
         VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
-        ON CONFLICT (company_id, lower(full_name)) DO UPDATE SET
-            role = CASE WHEN EXCLUDED.confidence > people.confidence OR people.role IS NULL
-                        THEN COALESCE(EXCLUDED.role, people.role) ELSE people.role END,
-            evidence = CASE WHEN EXCLUDED.confidence > people.confidence
-                            THEN COALESCE(EXCLUDED.evidence, people.evidence)
-                            ELSE people.evidence END,
-            is_decision_maker = CASE WHEN EXCLUDED.confidence > people.confidence
-                            THEN COALESCE(EXCLUDED.is_decision_maker, people.is_decision_maker)
-                            ELSE COALESCE(people.is_decision_maker, EXCLUDED.is_decision_maker)
-                            END,
-            confidence = GREATEST(people.confidence, EXCLUDED.confidence),
-            updated_at = now()
+        ON CONFLICT (company_id, lower(full_name)) DO NOTHING
         RETURNING id
         """,
         (company_id, full, first, last, role, confidence, evidence, is_decision_maker),
     ).fetchone()
-    return row["id"]
+    if row is not None:
+        return row["id"]
+    existing = conn.execute(
+        "SELECT id, role, evidence, confidence, is_decision_maker FROM people"
+        " WHERE company_id=%s AND lower(full_name)=lower(%s)",
+        (company_id, full),
+    ).fetchone()
+    merged = merge_person(existing, {"role": role, "evidence": evidence,
+                                     "confidence": confidence,
+                                     "is_decision_maker": is_decision_maker})
+    conn.execute(
+        "UPDATE people SET role=%s, evidence=%s, confidence=%s, is_decision_maker=%s,"
+        " updated_at=now() WHERE id=%s",
+        (merged["role"], merged["evidence"], merged["confidence"],
+         merged["is_decision_maker"], existing["id"]),
+    )
+    return existing["id"]
+
+
+_HISTORICAL_ROLE = re.compile(r"found|establish|retired|former|late\b|deceased|original", re.I)
+
+
+def merge_person(old: dict, new: dict) -> dict:
+    """Combine two pages' view of one person.
+
+    A page showing the person runs the business today beats a page that mentions them only in
+    the company's history ("Founder", "established it in 1988"). A page that gives them a
+    current non-decision role ("Senior Advisor") is not overridden that way; between such
+    pages the more confident one wins, as before."""
+
+    def historical(obs: dict) -> bool:
+        role = obs["role"] or ""
+        return obs["is_decision_maker"] is False and bool(_HISTORICAL_ROLE.search(role))
+
+    if new["is_decision_maker"] is True and old["is_decision_maker"] is not True and (
+        old["is_decision_maker"] is None or historical(old)
+    ):
+        winner = new
+    elif old["is_decision_maker"] is True and new["is_decision_maker"] is not True and (
+        new["is_decision_maker"] is None or historical(new)
+    ):
+        winner = old
+    elif new["confidence"] > old["confidence"]:
+        winner = new
+    else:
+        winner = old
+    loser = old if winner is new else new
+    return {
+        "role": winner["role"] or loser["role"],
+        "evidence": winner["evidence"] or loser["evidence"],
+        "confidence": max(old["confidence"], new["confidence"]),
+        "is_decision_maker": (winner["is_decision_maker"]
+                              if winner["is_decision_maker"] is not None
+                              else loser["is_decision_maker"]),
+    }
 
 
 def upsert_contact(

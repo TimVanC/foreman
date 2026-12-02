@@ -11,7 +11,7 @@ from pydantic import BaseModel
 from foreman.clients.llm import load_prompt
 from foreman.config import get_settings
 
-DRAFT_PROMPT_VERSION = "draft_email_v1"
+DRAFT_PROMPT_VERSION = "draft_email_v2"
 CHECK_PROMPT_VERSION = "draft_check_v1"
 DRAFT_MODEL = "claude-sonnet-5-5"
 CHECK_MODEL = "claude-haiku-5-5"

@@ -233,3 +233,24 @@ def test_rerun_extract_refuses_without_cache(conn, monkeypatch, tmp_path):
             stats, start="extract")
     assert "cached HTML is not on this machine" in stats.errors[0]
     assert conn.execute("SELECT count(*) n FROM people").fetchone()["n"] == 1  # untouched
+
+
+def test_current_owner_page_beats_history_page(conn):
+    from foreman import repo
+
+    ingest(conn, [CompanyIn(website=SITE, name="Argent", trade="HVAC", state="NJ")])
+    cid = conn.execute("SELECT id FROM companies").fetchone()["id"]
+    # history page first: founder, not marked as running it today
+    repo.upsert_person(conn, cid, "Nicolas Argenziano", role="Founder", confidence=0.95,
+                       evidence="established Argent in 1988", is_decision_maker=False)
+    # home page: the owner you talk to today, lower confidence
+    pid = repo.upsert_person(conn, cid, "Nicolas Argenziano", role="Owner", confidence=0.9,
+                             evidence="you'll speak directly with the owner, Nicolas",
+                             is_decision_maker=True)
+    row = conn.execute("SELECT * FROM people WHERE id=%s", (pid,)).fetchone()
+    assert row["is_decision_maker"] is True and row["role"] == "Owner"
+    # a later history mention does not demote him again
+    repo.upsert_person(conn, cid, "Nicolas Argenziano", role="Founder", confidence=0.99,
+                       evidence="founded in 1988", is_decision_maker=False)
+    row = conn.execute("SELECT * FROM people WHERE id=%s", (pid,)).fetchone()
+    assert row["is_decision_maker"] is True and row["role"] == "Owner"

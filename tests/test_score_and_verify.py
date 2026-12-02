@@ -122,3 +122,29 @@ def test_not_a_decision_maker_is_never_picked_even_as_best_guess():
     assert decision_makers([gone]) == []
     current = {**_person(2, 0.2), "is_decision_maker": True}
     assert [p["id"] for p in decision_makers([gone, current])] == [2]
+
+
+def test_many_sources_never_lift_a_non_decision_maker():
+    assert person_score("Senior Advisor", 0.95, 10, is_decision_maker=False) == 0.3
+
+
+def _obs(role, conf, dm):
+    return {"role": role, "evidence": role, "confidence": conf, "is_decision_maker": dm}
+
+
+def test_merge_current_owner_beats_founder_history():
+    from foreman.repo import merge_person
+
+    m = merge_person(_obs("Founder", 0.95, False), _obs("Owner", 0.9, True))
+    assert (m["role"], m["is_decision_maker"]) == ("Owner", True)
+    m = merge_person(_obs("Owner", 0.9, True), _obs("Founder (retired)", 0.99, False))
+    assert (m["role"], m["is_decision_maker"]) == ("Owner", True)
+
+
+def test_merge_current_advisor_role_is_not_overridden_by_weaker_owner_claim():
+    from foreman.repo import merge_person
+
+    m = merge_person(_obs("Senior Advisor", 0.95, False), _obs("Owner", 0.7, True))
+    assert (m["role"], m["is_decision_maker"]) == ("Senior Advisor", False)
+    m = merge_person(_obs("Owner", 0.7, True), _obs("Senior Advisor", 0.95, False))
+    assert (m["role"], m["is_decision_maker"]) == ("Senior Advisor", False)
