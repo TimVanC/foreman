@@ -42,6 +42,24 @@ role, best_email, email_status, email_origin, phone, confidence, evidence, sourc
 the server accepts everything, so it can't be confirmed), `risky`, `unknown`, `invalid`
 (never exported as best email).
 
+## Dashboard (Vercel)
+
+`dashboard/` is a Next.js app for Tim and Joe: the leads table with filters, evidence and
+suppress, a page per company with every person, contact and source, CSV export, and an
+"Add companies" form that queues domains for the worker. It reads the same Neon database
+through a limited role (`foreman_dashboard`: read, add companies, flag suppression).
+
+- Live: https://foreman-swart-ten.vercel.app (Vercel project `foreman`, team Tim's projects)
+- Login: HTTP Basic auth. Users and passwords are the `DASHBOARD_USERS` variable
+  (`tim:...,joe:...`), set in Vercel and in your local `.env`.
+- The dashboard never crawls; companies added there wait for `foreman run` on the worker.
+- Deploy: the Vercel project is not connected to Git yet, so deploy from the CLI:
+
+```powershell
+cd dashboard
+npx vercel deploy --prod --scope tims-projects-6e08583a
+```
+
 ## Pipeline
 
 `pending → crawling → extracting → enriching → done | failed`. Each stage is in
