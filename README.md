@@ -1,0 +1,92 @@
+# Foreman
+
+Internal VanHaus tool. Give it a small trade company's website (or a trade + county
+search) and it returns the owner or decision maker with a direct business email and phone,
+plus where every fact came from.
+
+- Spec: [docs/PRD.md](docs/PRD.md)
+- Build plan and repo layout: [docs/PLAN.md](docs/PLAN.md)
+
+## Setup
+
+```powershell
+py -3.12 -m venv .venv
+.venv\Scripts\python -m pip install -e ".[dev,browser]"
+.venv\Scripts\python -m playwright install chromium   # only needed for JS-built sites
+copy .env.example .env                                # then fill in the keys
+```
+
+`.env` needs `DATABASE_URL` (Neon pooled string, `dev` branch while testing) and the API
+keys. Missing paid keys degrade gracefully: no MillionVerifier key means emails stay
+`unknown`; no Hunter key skips the fallback; no Anthropic key means regex-only extraction.
+
+## Use
+
+```powershell
+foreman migrate
+foreman run --csv leads.csv --trade HVAC --county "Morris County, NJ" --state NJ
+foreman run --places "HVAC contractors" --county "Morris County, NJ"
+foreman export --min-confidence 0.7 --verified-only --out exports/joe.csv
+foreman rerun --stage extract                 # after changing a prompt; no re-crawl
+foreman rerun --stage verify --domain acmehvac.com
+foreman status                                # queue, hit rates vs targets, cost per company
+foreman suppress someone@acmehvac.com         # opt-out: never exported again
+foreman retry                                 # failed companies back to pending
+```
+
+The CSV needs a `url` (or `website` / `domain`) column; `name`, `trade`, `county`,
+`state`, `phone` are optional. Export columns: company, domain, trade, county, owner_name,
+role, best_email, email_status, email_origin, phone, confidence, evidence, source_urls.
+
+`email_status` meanings: `valid` (mailbox confirmed), `unverifiable` (catch-all domain:
+the server accepts everything, so it can't be confirmed), `risky`, `unknown`, `invalid`
+(never exported as best email).
+
+## Pipeline
+
+`pending → crawling → extracting → enriching → done | failed`. Each stage is in
+`src/foreman/stages/` and is safe to re-run. Several workers can run at once
+(`--workers`); they claim companies with `FOR UPDATE SKIP LOCKED`, and locks older than
+15 minutes are released at the start of each run.
+
+| Stage | What it does |
+| --- | --- |
+| input | CSV or Google Places → `companies`, deduped by domain |
+| crawl | homepage + about/team/contact pages (max 10), robots.txt, 1.5s per host, HTML cached in `data/html` |
+| extract | regex emails/phones + Claude Haiku people extraction; names and quotes are checked against the page; ambiguous pages go to Sonnet; results cached per page + prompt version |
+| records | public-records sources (`src/foreman/records/`), fail-soft |
+| infer | MX lookup + pattern candidates (`first@`, `first.last@`, `flast@`, `firstlast@`), company format learned from any scraped email |
+| verify | MillionVerifier, stops at the first valid address, catch-all → `unverifiable` |
+| fallback | Hunter Email Finder, only when no owner email is valid |
+| score | decision-maker score, primary person, best email and phone |
+
+## Public-records sources
+
+- `bbb` (on): follows a bbb.org profile link found on the company's own site and reads the
+  Business Management section. BBB's robots.txt blocks search, so Foreman never searches BBB.
+- `nj_hvacr` (off): NJ Consumer Affairs license lookup. The public search is person-only, so
+  it confirms people already found. Field names come from the live form, but test searches
+  returned no rows, so result parsing is unconfirmed. Turn it on with
+  `FOREMAN_ENABLED_RECORD_SOURCES=bbb,nj_hvacr` after checking one known licensee.
+
+Add a source: write a module with `applies()` and `lookup()`, decorate the class with
+`@register("name")`, import it in `stages/records.py`.
+
+## Tests
+
+```powershell
+.venv\Scripts\python -m pytest
+```
+
+Unit tests use synthetic fixtures in `tests/fixtures` (fictional `.test` businesses).
+`tests/test_pipeline_db.py` runs the whole pipeline against Postgres with fake network
+clients; set `TEST_DATABASE_URL` (a Neon `dev` branch) to enable it. It works in a
+throwaway schema and drops it afterwards.
+
+## Rules this code enforces
+
+- Business contact info only; the extraction prompt ignores home addresses and personal
+  social profiles, and nothing outside the company's pages and public business records is
+  fetched. No LinkedIn, no logged-in scraping.
+- Every stored person and contact gets a `sources` row (URL + snippet).
+- Suppressed contacts survive re-runs and are never exported.

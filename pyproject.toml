@@ -1,0 +1,42 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "foreman"
+version = "0.1.0"
+description = "Find owner-level contacts for small trade companies."
+requires-python = ">=3.12"
+dependencies = [
+    "typer>=0.12",
+    "httpx>=0.27",
+    "selectolax>=0.3.21",
+    "psycopg[binary]>=3.2",
+    "anthropic>=0.70",
+    "pydantic>=2.7",
+    "dnspython>=2.6",
+    "python-dotenv>=1.0",
+    "tldextract>=5.1",
+    "rich>=13.7",
+]
+
+[project.optional-dependencies]
+browser = ["playwright>=1.45"]
+dev = ["pytest>=8", "ruff>=0.6", "respx>=0.21"]
+
+[project.scripts]
+foreman = "foreman.cli:app"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/foreman"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM"]
