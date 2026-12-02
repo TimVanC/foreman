@@ -1,0 +1,44 @@
+{
+  "people": [
+    {
+      "full_name": "Mike Kowalski",
+      "role": "President",
+      "evidence": "Today Mike Kowalski, President, runs the company and still does every new-system estimate himself.",
+      "confidence": 0.95,
+      "is_decision_maker": true
+    },
+    {
+      "full_name": "Tom Kowalski",
+      "role": "Founder",
+      "evidence": "founded in 1998 by Tom Kowalski, who started the business out of his garage",
+      "confidence": 0.6,
+      "is_decision_maker": false
+    },
+    {
+      "full_name": "Robert Kowalski",
+      "role": "Owner",
+      "evidence": "Robert Kowalski owns the company",
+      "confidence": 0.9,
+      "is_decision_maker": true
+    },
+    {
+      "full_name": "Dana Whitfield",
+      "role": "",
+      "evidence": "Tom handed the business to Dana in 2016",
+      "confidence": 0.4,
+      "is_decision_maker": false
+    }
+  ],
+  "emails": [
+    {"value": "mike.kowalski@ridgewayhvac.test", "belongs_to": "Mike Kowalski"},
+    {"value": "office@ridgewayhvac.test", "belongs_to": ""},
+    {"value": "mkowalski@ridgewayhvac.test", "belongs_to": "Mike Kowalski"}
+  ],
+  "phones": [
+    {"value": "(973) 555-0177", "belongs_to": "Mike Kowalski"},
+    {"value": "973-555-0142", "belongs_to": ""}
+  ],
+  "company_name": "Ridgeway Heating & Cooling",
+  "ambiguous": false,
+  "notes": ""
+}

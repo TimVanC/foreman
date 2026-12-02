@@ -1,0 +1,103 @@
+import pytest
+
+from foreman.clients.millionverifier import map_result
+from foreman.stages.export import ExportFilters, keep, to_row
+from foreman.stages.fallback import needs_fallback
+from foreman.stages.score import decision_makers, email_sort_key, person_score, role_weight
+from foreman.stages.verify import verification_queue
+
+
+@pytest.mark.parametrize(
+    ("role", "weight"),
+    [
+        ("Owner", 1.0),
+        ("Co-Owner & Master Plumber", 1.0),
+        ("President & Master HVACR Contractor", 0.95),
+        ("General Manager", 0.7),
+        ("Office Manager", 0.4),  # "manager" beats "office" in order; still below threshold
+        ("Lead Service Technician", 0.1),
+        ("", 0.3),
+        (None, 0.3),
+    ],
+)
+def test_role_weight(role, weight):
+    assert role_weight(role) == weight
+
+
+def test_person_score_corroboration_and_cap():
+    assert person_score("Owner", 0.8, 1) == 0.8
+    assert person_score("Owner", 0.8, 2) == 0.9
+    assert person_score("Owner", 0.95, 4) == 1.0
+
+
+def _person(pid, score):
+    return {"id": pid, "decision_maker_score": score, "full_name": f"Person {pid} Test"}
+
+
+def test_decision_makers_threshold_and_fallback():
+    assert [p["id"] for p in decision_makers([_person(1, 0.9), _person(2, 0.5),
+                                              _person(3, 0.2)])] == [1, 2]
+    # nobody clears the bar: best guess is still returned
+    assert [p["id"] for p in decision_makers([_person(3, 0.2)])] == [3]
+
+
+def _email(cid, status="unknown", origin="pattern", rank=None, person=1, role=False):
+    return {"id": cid, "verification_status": status, "origin": origin, "pattern_rank": rank,
+            "person_id": person, "is_role_inbox": role, "suppressed": False,
+            "value": f"e{cid}@x.test"}
+
+
+def test_email_sort_prefers_valid_then_scraped_then_rank():
+    emails = [
+        _email(1, "unverifiable", "pattern", 1),
+        _email(2, "unknown", "scraped"),
+        _email(3, "valid", "pattern", 3),
+        _email(4, "unverifiable", "pattern", 2),
+    ]
+    assert [e["id"] for e in sorted(emails, key=email_sort_key)] == [3, 2, 1, 4]
+
+
+@pytest.mark.parametrize(
+    ("result", "quality", "status"),
+    [("ok", "good", "valid"), ("ok", "risky", "risky"), ("catch_all", "risky", "unverifiable"),
+     ("invalid", "bad", "invalid"), ("disposable", "bad", "invalid"),
+     ("unknown", None, "unknown")],
+)
+def test_millionverifier_mapping_never_marks_catch_all_valid(result, quality, status):
+    assert map_result(result, quality) == status
+
+
+def test_verification_queue_order():
+    people = [_person(1, 0.95), _person(2, 0.1)]
+    emails = [
+        _email(10, origin="pattern", rank=2),
+        _email(11, origin="pattern", rank=1),
+        _email(12, origin="scraped"),
+        _email(13, origin="scraped", person=None),
+        _email(14, origin="scraped", person=None, role=True),
+        {**_email(15, origin="scraped"), "suppressed": True},
+    ]
+    queue = verification_queue(people, emails)
+    assert [[e["id"] for e in g] for g in queue] == [[12, 11, 10], [13]]
+
+
+def test_hunter_only_without_valid_owner_email():
+    people = [_person(1, 0.95)]
+    assert needs_fallback(people, [_email(1, "unverifiable")])["id"] == 1
+    assert needs_fallback(people, [_email(1, "valid")]) is None
+    assert needs_fallback([], []) is None
+
+
+def test_export_row_and_filters():
+    raw = {"name": "Ridgeway", "domain": "ridgewayhvac.test", "trade": "HVAC",
+           "county": "Morris County, NJ", "full_name": "Mike Kowalski", "role": "President",
+           "decision_maker_score": 0.95, "evidence": "Mike Kowalski,\nPresident",
+           "email": "mike.kowalski@ridgewayhvac.test", "verification_status": "unverifiable",
+           "email_origin": "scraped", "phone": "(973) 555-0177",
+           "source_urls": "https://ridgewayhvac.test/about-us"}
+    row = to_row(raw)
+    assert row["confidence"] == "0.95"
+    assert row["evidence"] == "Mike Kowalski, President"
+    assert keep(raw, ExportFilters(min_confidence=0.9))
+    assert not keep(raw, ExportFilters(verified_only=True))
+    assert not keep(raw, ExportFilters(min_confidence=0.96))

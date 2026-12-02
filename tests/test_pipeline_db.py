@@ -1,0 +1,169 @@
+"""End-to-end pipeline against a real Postgres, with fake network clients.
+
+Runs only when TEST_DATABASE_URL is set (use a Neon `dev` branch, direct or pooled).
+Everything happens in a throwaway schema that is dropped afterwards.
+"""
+
+from __future__ import annotations
+
+import os
+import uuid
+
+import psycopg
+import pytest
+from psycopg.rows import dict_row
+
+from foreman import db
+from foreman.clients.llm import LLMResult, PageExtraction
+from foreman.clients.millionverifier import Verification
+from foreman.context import Context
+from foreman.fetch import FetchResult
+from foreman.stages import export
+from foreman.stages.input import CompanyIn, ingest
+from foreman.worker import RunStats, process
+
+from .conftest import html, llm_json
+
+URL = os.environ.get("TEST_DATABASE_URL")
+pytestmark = pytest.mark.skipif(not URL, reason="TEST_DATABASE_URL not set")
+
+SITE = "https://ridgewayhvac.test"
+
+
+class FakeFetcher:
+    pages = {
+        f"{SITE}/": html("ridgeway_home.html"),
+        f"{SITE}/about-us": html("ridgeway_about.html"),
+        f"{SITE}/our-team": html("ridgeway_team.html"),
+        f"{SITE}/sitemap.xml": html("sitemap.xml"),
+        "https://www.bbb.org/us/nj/rockaway/profile/heating-and-air-conditioning/"
+        "ridgeway-heating-cooling-0221-90012345": html("bbb_profile.html"),
+    }
+
+    def get(self, url):
+        body = self.pages.get(url) or self.pages.get(url.rstrip("/"))
+        ctype = "application/xml" if url.endswith(".xml") else "text/html"
+        return FetchResult(url=url, status=200 if body else 404, html=body or "",
+                           content_type=ctype)
+
+    def allowed(self, url):
+        return True
+
+    def sitemaps(self, url):
+        return []
+
+    def close(self):
+        pass
+
+
+class FakeLLM:
+    calls = 0
+
+    def extract(self, *, page_text, url, company, model):
+        FakeLLM.calls += 1
+        if url.endswith("/about-us"):
+            out = PageExtraction.model_validate(llm_json("ridgeway_about.json"))
+        elif url.endswith("/our-team"):
+            out = PageExtraction(
+                people=[
+                    {"full_name": "Mike Kowalski", "role": "President & Master HVACR Contractor",
+                     "evidence": "President & Master HVACR Contractor", "confidence": 0.95,
+                     "is_decision_maker": True},
+                    {"full_name": "Linda Park", "role": "Office Manager",
+                     "evidence": "Office Manager", "confidence": 0.95,
+                     "is_decision_maker": False},
+                ],
+                emails=[{"value": "linda@ridgewayhvac.test", "belongs_to": "Linda Park"}],
+                phones=[], company_name="", ambiguous=False, notes="")
+        else:
+            out = PageExtraction(people=[], emails=[], phones=[], company_name="",
+                                 ambiguous=False, notes="")
+        return LLMResult(output=out, model=model, input_tokens=1000, output_tokens=200)
+
+
+class FakeVerifier:
+    def __init__(self):
+        self.seen = []
+
+    def verify(self, email):
+        self.seen.append(email)
+        ok = email == "mike.kowalski@ridgewayhvac.test"
+        return Verification(email, "valid" if ok else "invalid", "ok" if ok else "invalid", False)
+
+
+@pytest.fixture
+def conn(monkeypatch, tmp_path):
+    schema = f"foreman_test_{uuid.uuid4().hex[:8]}"
+    c = psycopg.connect(URL, row_factory=dict_row, prepare_threshold=None)
+    c.execute(f"CREATE SCHEMA {schema}")
+    c.execute(f"SET search_path TO {schema}")
+    c.commit()
+    monkeypatch.setenv("FOREMAN_DATA_DIR", str(tmp_path))
+    from foreman.config import get_settings
+
+    get_settings.cache_clear()
+    db.migrate(c)
+    yield c
+    c.rollback()
+    c.execute(f"DROP SCHEMA {schema} CASCADE")
+    c.commit()
+    c.close()
+    get_settings.cache_clear()
+
+
+def test_full_pipeline(conn, monkeypatch):
+    from foreman.stages import email_infer
+
+    monkeypatch.setattr(email_infer, "dns_mx", lambda d: ["aspmx.l.google.com"])
+    ingest(conn, [CompanyIn(website=SITE, name="Ridgeway Heating & Cooling", trade="HVAC",
+                            county="Morris County, NJ", state="NJ")])
+
+    company = db.claim_next(conn, max_attempts=3)
+    assert company["status"] == "crawling" and company["attempts"] == 1
+    assert db.claim_next(conn, max_attempts=3) is None  # nothing else pending
+
+    ctx = Context(conn=conn, fetcher=FakeFetcher())
+    verifier = FakeVerifier()
+    ctx.set_client("llm", FakeLLM())
+    ctx.set_client("verifier", verifier)
+    ctx.set_client("hunter", None)
+    stats = RunStats()
+    process(ctx, company, stats)
+    assert stats.errors == []
+    assert db.get_company(conn, company["id"])["status"] == "done"
+
+    people = {p["full_name"]: p for p in conn.execute("SELECT * FROM people").fetchall()}
+    assert "Robert Kowalski" not in people
+    mike = people["Mike Kowalski"]
+    assert mike["is_primary"]
+    assert people["Michael Kowalski"]["role"] == "President"  # from the BBB profile
+
+    # The scraped owner email was verified first and the search stopped there.
+    assert verifier.seen[0] == "mike.kowalski@ridgewayhvac.test"
+    best = conn.execute("SELECT * FROM contacts WHERE is_best AND type='email'").fetchone()
+    assert best["value"] == "mike.kowalski@ridgewayhvac.test"
+    assert best["verification_status"] == "valid"
+
+    # Every person and contact has provenance.
+    orphans = conn.execute(
+        """SELECT count(*) n FROM contacts c WHERE NOT EXISTS (
+             SELECT 1 FROM sources s WHERE s.entity_type='contact' AND s.entity_id=c.id)"""
+    ).fetchone()["n"]
+    assert orphans == 0
+
+    rows = export.rows(conn, export.ExportFilters())
+    assert rows[0]["owner_name"] == "Mike Kowalski"
+    assert rows[0]["best_email"] == "mike.kowalski@ridgewayhvac.test"
+    assert rows[0]["phone"] == "(973) 555-0177"
+    assert "about-us" in rows[0]["source_urls"]
+
+    # Suppression: the contact disappears from the export and stays suppressed on re-run.
+    conn.execute("UPDATE contacts SET suppressed=true WHERE value=%s", (best["value"],))
+    conn.commit()
+    FakeLLM.calls = 0
+    process(ctx, db.get_company(conn, company["id"]), stats, start="extract")
+    assert FakeLLM.calls == 0  # extraction served from the cache
+    again = export.rows(conn, export.ExportFilters())
+    assert again[0]["best_email"] != "mike.kowalski@ridgewayhvac.test"
+    assert conn.execute("SELECT suppressed FROM contacts WHERE value=%s",
+                        (best["value"],)).fetchone()["suppressed"]
