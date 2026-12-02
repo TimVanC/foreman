@@ -101,3 +101,24 @@ def test_export_row_and_filters():
     assert keep(raw, ExportFilters(min_confidence=0.9))
     assert not keep(raw, ExportFilters(verified_only=True))
     assert not keep(raw, ExportFilters(min_confidence=0.96))
+
+
+def test_retired_founder_capped_below_decision_maker_threshold():
+    from foreman.stages.score import DECISION_MAKER_MIN
+
+    assert person_score("Founder", 0.9, 1, is_decision_maker=False) < DECISION_MAKER_MIN
+    assert person_score("Founder", 0.9, 1, is_decision_maker=True) == 0.9
+    assert person_score("Founder", 0.9, 1, is_decision_maker=None) == 0.9  # records sources
+
+
+def test_role_inbox_never_queued_as_a_persons_email():
+    people = [_person(1, 0.95)]
+    emails = [_email(1, origin="scraped", role=True), _email(2, origin="pattern", rank=1)]
+    assert [[e["id"] for e in g] for g in verification_queue(people, emails)] == [[2]]
+
+
+def test_not_a_decision_maker_is_never_picked_even_as_best_guess():
+    gone = {**_person(1, 0.37), "is_decision_maker": False}
+    assert decision_makers([gone]) == []
+    current = {**_person(2, 0.2), "is_decision_maker": True}
+    assert [p["id"] for p in decision_makers([gone, current])] == [2]

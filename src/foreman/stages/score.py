@@ -42,9 +42,18 @@ def role_weight(role: str | None) -> float:
     return UNKNOWN_ROLE_WEIGHT
 
 
-def person_score(role: str | None, confidence: float, n_sources: int) -> float:
+NOT_DECISION_MAKER_CAP = 0.3
+
+
+def person_score(role: str | None, confidence: float, n_sources: int,
+                 is_decision_maker: bool | None = None) -> float:
+    """is_decision_maker=False (e.g. a founder who retired decades ago) caps the role weight;
+    None (records sources, older extractions) leaves it alone."""
+    weight = role_weight(role)
+    if is_decision_maker is False:
+        weight = min(weight, NOT_DECISION_MAKER_CAP)
     bonus = CORROBORATION_BONUS * max(0, n_sources - 1)
-    return round(min(1.0, role_weight(role) * max(0.0, min(1.0, confidence)) + bonus), 3)
+    return round(min(1.0, weight * max(0.0, min(1.0, confidence)) + bonus), 3)
 
 
 @dataclass
@@ -81,13 +90,19 @@ def score_people(conn: Conn, company_id: int) -> list[dict]:
         by_key[p["key"]] = by_key.get(p["key"], 0) + p["n_sources"]
     for p in people:
         # sources for every spelling of this person count as corroboration
-        p["decision_maker_score"] = person_score(p["role"], p["confidence"], by_key[p["key"]])
+        p["decision_maker_score"] = person_score(p["role"], p["confidence"], by_key[p["key"]],
+                                                 p.get("is_decision_maker"))
     people.sort(key=lambda p: (-p["decision_maker_score"], p["id"]))
     seen: set[str] = set()
-    for i, p in enumerate(people):
+    for p in people:
         p["duplicate"] = p["key"] in seen  # e.g. "Michael" record behind "Mike" from the site
         seen.add(p["key"])
-        p["is_primary"] = i == 0 and p["decision_maker_score"] > 0
+        p["is_primary"] = False
+    eligible = [p for p in people if not p["duplicate"] and p.get("is_decision_maker") is not False
+                and p["decision_maker_score"] > 0]
+    if eligible:
+        eligible[0]["is_primary"] = True  # a retired or deceased founder is never primary
+    for p in people:
         conn.execute(
             "UPDATE people SET decision_maker_score=%s, is_primary=%s, updated_at=now()"
             " WHERE id=%s",
@@ -97,7 +112,8 @@ def score_people(conn: Conn, company_id: int) -> list[dict]:
 
 
 def decision_makers(people: list[dict], limit: int = 2) -> list[dict]:
-    people = [p for p in people if not p.get("duplicate")]
+    people = [p for p in people
+              if not p.get("duplicate") and p.get("is_decision_maker") is not False]
     picked = [p for p in people if p["decision_maker_score"] >= DECISION_MAKER_MIN]
     if not picked and people:
         picked = people[:1]  # best guess beats nothing; confidence shows the doubt
@@ -113,7 +129,8 @@ def pick_best(conn: Conn, company_id: int, people: list[dict]) -> dict:
     best: dict = {"email": None, "phone": None}
     ranked_people = [p["id"] for p in decision_makers(people)]
 
-    emails = [c for c in contacts if c["type"] == "email" and c["verification_status"] != "invalid"]
+    emails = [c for c in contacts if c["type"] == "email" and c["verification_status"] != "invalid"
+              and not c["is_role_inbox"]]
     for pid in ranked_people:
         mine = [c for c in emails if c["person_id"] == pid]
         if mine:
@@ -121,7 +138,7 @@ def pick_best(conn: Conn, company_id: int, people: list[dict]) -> dict:
             break
     if best["email"] is None:
         # A non-role inbox at the company (mike@) is often the owner on a tiny site.
-        personal = [c for c in emails if c["person_id"] is None and not c["is_role_inbox"]]
+        personal = [c for c in emails if c["person_id"] is None and c["origin"] == "scraped"]
         if personal:
             best["email"] = min(personal, key=email_sort_key)
 

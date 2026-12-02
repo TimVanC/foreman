@@ -15,7 +15,7 @@ from foreman.config import get_settings
 
 log = logging.getLogger(__name__)
 
-PROMPT_VERSION = "extract_v1"
+PROMPT_VERSION = "extract_v2"
 
 
 class PersonOut(BaseModel):
@@ -82,7 +82,7 @@ class ClaudeExtractor:
     def extract(self, *, page_text: str, url: str, company: str, model: str) -> LLMResult:
         response = self.client.messages.parse(
             model=model,
-            max_tokens=4000,
+            max_tokens=16000,  # Haiku 5.5 thinks by default; thinking counts toward this
             system=self.system,
             messages=[
                 {

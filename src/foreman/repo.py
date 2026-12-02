@@ -46,6 +46,7 @@ def upsert_person(
     role: str | None,
     confidence: float,
     evidence: str | None,
+    is_decision_maker: bool | None = None,
 ) -> int:
     name = split_name(full_name)
     first, last = (name.first, name.last) if name else (None, None)
@@ -53,19 +54,23 @@ def upsert_person(
     row = conn.execute(
         """
         INSERT INTO people (company_id, full_name, first_name, last_name, role, confidence,
-                            evidence)
-        VALUES (%s, %s, %s, %s, %s, %s, %s)
+                            evidence, is_decision_maker)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
         ON CONFLICT (company_id, lower(full_name)) DO UPDATE SET
             role = CASE WHEN EXCLUDED.confidence > people.confidence OR people.role IS NULL
                         THEN COALESCE(EXCLUDED.role, people.role) ELSE people.role END,
             evidence = CASE WHEN EXCLUDED.confidence > people.confidence
                             THEN COALESCE(EXCLUDED.evidence, people.evidence)
                             ELSE people.evidence END,
+            is_decision_maker = CASE WHEN EXCLUDED.confidence > people.confidence
+                            THEN COALESCE(EXCLUDED.is_decision_maker, people.is_decision_maker)
+                            ELSE COALESCE(people.is_decision_maker, EXCLUDED.is_decision_maker)
+                            END,
             confidence = GREATEST(people.confidence, EXCLUDED.confidence),
             updated_at = now()
         RETURNING id
         """,
-        (company_id, full, first, last, role, confidence, evidence),
+        (company_id, full, first, last, role, confidence, evidence, is_decision_maker),
     ).fetchone()
     return row["id"]
 
@@ -153,20 +158,24 @@ def contacts_for(conn: Conn, company_id: int, ctype: str | None = None) -> list[
 
 
 def reset_derived(conn: Conn, company_id: int) -> None:
-    """Clear people and derived contacts before re-extracting. Keeps suppressed contacts,
-    Places phones and verification history on surviving rows."""
+    """Clear people before re-extracting. Contacts stay (they are re-linked to people as the
+    stages re-run), so verification results and Hunter lookups are not paid for twice.
+    Only unverified pattern guesses are dropped, since the people they guessed for may go."""
     conn.execute(
         """
         DELETE FROM sources WHERE
             (entity_type='person' AND entity_id IN (SELECT id FROM people WHERE company_id=%s))
          OR (entity_type='contact' AND entity_id IN (
-                SELECT id FROM contacts WHERE company_id=%s
-                   AND NOT suppressed AND origin <> 'places'))
+                SELECT id FROM contacts WHERE company_id=%s AND origin='pattern'
+                   AND verification_status='unknown' AND NOT suppressed))
         """,
         (company_id, company_id),
     )
     conn.execute(
-        "DELETE FROM contacts WHERE company_id=%s AND NOT suppressed AND origin <> 'places'",
+        "DELETE FROM contacts WHERE company_id=%s AND origin='pattern'"
+        " AND verification_status='unknown' AND NOT suppressed",
         (company_id,),
     )
+    conn.execute("UPDATE contacts SET person_id=NULL, is_best=false WHERE company_id=%s",
+                 (company_id,))
     conn.execute("DELETE FROM people WHERE company_id=%s", (company_id,))

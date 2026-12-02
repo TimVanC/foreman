@@ -8,7 +8,7 @@ from foreman import repo, usage
 from foreman.context import Context
 from foreman.db import add_note
 from foreman.stages import score, verify
-from foreman.util.names import split_name
+from foreman.util.names import person_key, split_name
 
 log = logging.getLogger(__name__)
 
@@ -40,6 +40,17 @@ def run(ctx: Context, company: dict, hunter=None, verifier=None) -> bool:
         conn.commit()
         return False
     name = split_name(person["full_name"])
+    looked_up = (company.get("notes") or {}).get("hunter_lookups") or {}
+    key = person_key(person["full_name"])
+    if key in looked_up:
+        # Already paid for this person: re-link the earlier result instead of calling again.
+        if looked_up[key]:
+            conn.execute(
+                "UPDATE contacts SET person_id=%s WHERE company_id=%s AND value=%s",
+                (person["id"], company["id"], looked_up[key]),
+            )
+            conn.commit()
+        return False
     try:
         found = hunter.find(company["domain"], name.first, name.last)
     except Exception as exc:
@@ -49,6 +60,8 @@ def run(ctx: Context, company: dict, hunter=None, verifier=None) -> bool:
         return True
     usage.record(conn, "hunter", usage.HUNTER_FINDER_USD, company_id=company["id"],
                  detail=person["full_name"])
+    add_note(conn, company["id"], "hunter_lookups",
+             {**looked_up, key: found.email if found else None})
     if found is None:
         conn.commit()
         return True

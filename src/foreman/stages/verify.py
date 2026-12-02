@@ -42,7 +42,8 @@ def verification_queue(people: list[dict], emails: list[dict]) -> list[list[dict
     """Groups of emails to try in order; verification stops at the first valid in a group."""
     groups = []
     for person in score.decision_makers(people):
-        mine = [e for e in emails if e["person_id"] == person["id"] and not e["suppressed"]]
+        mine = [e for e in emails if e["person_id"] == person["id"] and not e["suppressed"]
+                and not e["is_role_inbox"]]
         mine.sort(key=lambda e: (e["origin"] == "pattern", e["pattern_rank"] or 0, e["id"]))
         if mine:
             groups.append(mine)

@@ -152,7 +152,8 @@ def extract_with_escalation(ctx: Context, llm: Extractor | None, company: dict, 
     if llm is None or len(text) < 40:
         return None
     out = _call(ctx, llm, company, page, text, ctx.settings.extract_model)
-    if out is None or out.ambiguous:
+    # Sonnet costs ~20x Haiku: only for failures, or ambiguity about people actually named.
+    if out is None or (out.ambiguous and out.people):
         better = _call(ctx, llm, company, page, text, ctx.settings.escalate_model)
         out = better or out
     return out
@@ -163,7 +164,8 @@ def save_findings(ctx: Context, company_id: int, f: PageFindings) -> None:
     person_ids: dict[str, int] = {}
     for p in f.people:
         pid = repo.upsert_person(conn, company_id, p.full_name, role=p.role or None,
-                                 confidence=p.confidence, evidence=p.evidence or None)
+                                 confidence=p.confidence, evidence=p.evidence or None,
+                                 is_decision_maker=p.is_decision_maker)
         person_ids[p.full_name] = pid
         repo.add_source(conn, "person", pid, "role", f.url, p.evidence)
     for e in f.emails:

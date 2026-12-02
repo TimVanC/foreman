@@ -18,6 +18,9 @@ ROLE_LOCALPARTS = {
     "billing", "accounts", "accounting", "dispatch", "estimates", "estimate", "jobs",
     "careers", "hr", "team", "mail", "inquiries", "inquiry", "customerservice", "webmaster",
     "noreply", "no-reply", "booking", "schedule", "scheduling", "service-request", "quotes",
+    "contactus", "contact-us", "customercare", "appointments", "appointment", "request",
+    "requests", "frontdesk", "reception", "main", "orders", "marketing", "questions",
+    "servicerequest", "repairs", "hvac", "plumbing", "heating", "cooling", "general",
 }
 _ASSET_SUFFIXES = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".css", ".js")
 _PLACEHOLDER_DOMAINS = {"example.com", "domain.com", "email.com", "yourdomain.com", "sentry.io"}
