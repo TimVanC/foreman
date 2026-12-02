@@ -64,6 +64,18 @@ cd dashboard
 npx vercel deploy --prod --scope tims-projects-6e08583a
 ```
 
+## Worker on Railway
+
+The worker runs on Railway (project `foreman`, service `worker`) as a cron job every 15
+minutes: `foreman run --no-export` processes whatever is queued (including companies added
+in the dashboard), then exits. Built from the repo's `Dockerfile`; the HTML cache lives on a
+Railway volume at `/data`. Variables: `DATABASE_URL` and the four API keys.
+
+- Railway's automatic deploy on push is not firing for this service yet. After pushing
+  worker changes, trigger a build from the Railway dashboard (Deploy latest commit).
+- Companies crawled on Railway have their HTML there, not on your laptop, so
+  `rerun --stage extract` for them refuses locally; use `--stage crawl` or run it on Railway.
+
 ## Pipeline
 
 `pending → crawling → extracting → enriching → done | failed`. Each stage is in
