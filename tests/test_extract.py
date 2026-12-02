@@ -94,3 +94,12 @@ def test_user_message_wraps_page_as_data():
 def test_contactus_is_a_role_inbox():
     assert is_role_inbox("contactus@ronjonhvac.test")
     assert is_role_inbox("customercare@x.test")
+
+
+def test_role_inbox_variants_and_real_names():
+    for addr in ("clientservice@x.test", "service.dept@x.test", "officemanager@x.test",
+                 "info.nj@x.test", "sales-team@x.test"):
+        assert is_role_inbox(addr), addr
+    for addr in ("rick@x.test", "jneedham@x.test", "nicolas.argenziano@x.test",
+                 "garygiubilo@yahoo.com", "mike.kowalski@x.test"):
+        assert not is_role_inbox(addr), addr

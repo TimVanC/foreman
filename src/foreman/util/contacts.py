@@ -37,9 +37,23 @@ def decode_cfemail(encoded: str) -> str:
         return ""
 
 
+# Words that mark a shared inbox wherever they appear in the local part
+# ("clientservice", "service.dept", "officemanager"). Long enough not to hit real names.
+ROLE_WORDS = (
+    "office", "service", "contact", "support", "billing", "client", "customer", "dispatch",
+    "estimat", "schedul", "booking", "inquir", "career", "account", "reception", "frontdesk",
+    "noreply", "no-reply", "webmaster", "marketing", "appointment", "request", "quote",
+)
+
+
 def is_role_inbox(email: str) -> bool:
-    local = email.split("@", 1)[0].lower()
-    return local in ROLE_LOCALPARTS or local.rstrip("0123456789") in ROLE_LOCALPARTS
+    local = email.split("@", 1)[0].lower().rstrip("0123456789")
+    if local in ROLE_LOCALPARTS:
+        return True
+    if any(word in local for word in ROLE_WORDS):
+        return True
+    # info.nj@, sales-team@: any separated part that is itself a role word
+    return any(part in ROLE_LOCALPARTS for part in re.split(r"[._+-]", local) if part)
 
 
 def _valid_email(email: str) -> bool:
