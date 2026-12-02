@@ -172,3 +172,23 @@ def test_full_pipeline(conn, monkeypatch):
     assert again[0]["best_email"] != "mike.kowalski@ridgewayhvac.test"
     assert conn.execute("SELECT suppressed FROM contacts WHERE value=%s",
                         (best["value"],)).fetchone()["suppressed"]
+
+
+def test_rerun_extract_refuses_without_cache(conn, monkeypatch, tmp_path):
+    from foreman import storage
+
+    ingest(conn, [CompanyIn(website=SITE, name="Ridgeway", trade="HVAC", state="NJ")])
+    company = db.claim_next(conn, max_attempts=3)
+    conn.execute(
+        "INSERT INTO pages (company_id, url, page_type, http_status, html_hash, storage_key)"
+        " VALUES (%s, %s, 'about', 200, 'abc', 'ab/abc.html.gz')", (company["id"], SITE))
+    conn.execute(
+        "INSERT INTO people (company_id, full_name, role, confidence) VALUES (%s, 'Mike Kowalski',"
+        " 'President', 0.9)", (company["id"],))
+    conn.commit()
+    assert not storage.exists("ab/abc.html.gz")
+    stats = RunStats()
+    process(Context(conn=conn, fetcher=FakeFetcher()), db.get_company(conn, company["id"]),
+            stats, start="extract")
+    assert "cached HTML is not on this machine" in stats.errors[0]
+    assert conn.execute("SELECT count(*) n FROM people").fetchone()["n"] == 1  # untouched

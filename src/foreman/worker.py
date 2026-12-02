@@ -41,8 +41,15 @@ def run_stages(ctx: Context, company: dict, start: str = "crawl") -> None:
     """Run stages from `start` to the end for one company. Raises on failure."""
     names = STAGE_NAMES[STAGE_NAMES.index(start):]
     if start == "extract":
-        from foreman import repo
+        from foreman import repo, storage
 
+        # Re-extracting clears people first; never do that on a machine without the cache
+        # (e.g. Railway re-running a company crawled on a laptop).
+        keys = [r["storage_key"] for r in ctx.conn.execute(
+            "SELECT storage_key FROM pages WHERE company_id=%s AND storage_key IS NOT NULL",
+            (company["id"],))]
+        if keys and not any(storage.exists(k) for k in keys):
+            raise RuntimeError("cached HTML is not on this machine; rerun from --stage crawl")
         repo.reset_derived(ctx.conn, company["id"])
         ctx.conn.commit()
     status = None
