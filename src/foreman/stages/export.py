@@ -22,7 +22,7 @@ SELECT c.id, c.name, c.domain, c.trade, c.county,
           FROM sources s
          WHERE s.source_url IS NOT NULL AND (
                (s.entity_type='person' AND s.entity_id = p.id)
-            OR (s.entity_type='contact' AND s.entity_id IN (e.id, ph.id)))) AS source_urls
+            OR (s.entity_type='contact' AND s.entity_id = e.id))) AS source_urls
   FROM companies c
   LEFT JOIN people p ON p.company_id=c.id AND p.is_primary
   LEFT JOIN contacts e ON e.company_id=c.id AND e.type='email' AND e.is_best AND NOT e.suppressed

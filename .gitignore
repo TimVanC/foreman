@@ -12,3 +12,8 @@ exports/
 !tests/fixtures/**/*.csv
 dist/
 *.egg-info/
+node_modules/
+.next/
+next-env.d.ts
+*.tsbuildinfo
+.vercel/
