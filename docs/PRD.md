@@ -23,7 +23,8 @@ Foreman succeeds when it books discovery calls, not when it finds the most email
 
 **Non-goals (v1)**
 
-- Sending email or running sequences. Outreach lives in a separate cold-email tool.
+- Sending email or running sequences. Outreach lives in a separate cold-email tool. Foreman
+  drafts emails for Joe to review; it never sends anything itself.
 - Personal data: home addresses, personal social profiles, family members.
 - LinkedIn scraping.
 - Coverage outside small trade companies.
@@ -50,6 +51,8 @@ Two users: Tim runs the pipeline, Joe consumes the leads.
 - **As Joe,** I get a list where each row has the owner's name, role, best email, phone, and a confidence score.
 - **As Joe,** I can see why Foreman thinks someone is the owner (a quote from the About page, a license record) so my opener can reference it.
 - **As Joe,** I filter to high-confidence, verified-email leads and export them to my outreach tool.
+- **As Joe,** each lead comes with a short draft email (subject, personalized opener, body) built only
+  from the evidence Foreman found, so I edit and send instead of writing from scratch.
 
 ## Pipeline
 
@@ -63,12 +66,19 @@ Eight stages run in order. Each is its own module, updates the company's status,
 6. **Verify.** MillionVerifier checks scraped and generated emails. Catch-all domains get marked "unverifiable", not "valid".
 7. **Fallback.** Hunter runs only when no verified owner email exists yet.
 8. **Score and output.** Rank decision makers, mark the best contact per company, write results to Neon, and export a CSV.
+9. **Draft.** For companies whose primary contact has medium or high confidence and a usable email,
+   Claude Sonnet writes a short cold email from Joe at VanHaus: subject, one personalized opener, and an
+   80 to 120 word body with one ask (a free 20-minute discovery call). Every specific claim must come
+   from a stored evidence snippet, and the draft records which snippets it used. A validation pass checks
+   the draft against the evidence; a failing draft is regenerated once, then marked `needs_review`.
+   Sender, offer, call to action and signature live in `config/outreach.yaml`; the prompt is versioned in
+   `prompts/`. Drafts are exported for Joe's outreach tool. Foreman never sends email.
 
 Status flow: pending, crawling, extracting, enriching, done, or failed (with the error saved).
 
 ## Data model (Neon Postgres)
 
-Five tables in one Neon project, with a `main` branch for production and a `dev` branch for testing migrations and prompt changes.
+Six tables in one Neon project. Everything runs on the `main` branch; tests that need a database use a throwaway schema.
 
 | Table | Key columns | Purpose |
 | --- | --- | --- |
@@ -77,6 +87,7 @@ Five tables in one Neon project, with a `main` branch for production and a `dev`
 | people | id, company\_id, full\_name, first\_name, last\_name, role, decision\_maker\_score, is\_primary | Candidate owners and managers |
 | contacts | id, person\_id or company\_id, type (email/phone), value, origin (scraped/pattern/hunter/places), verification\_status, verified\_at | Emails and phones, at person or company level |
 | sources | id, entity\_type, entity\_id, field, source\_url, snippet, fetched\_at | Provenance: where every fact came from |
+| drafts | id, company\_id, person\_id, subject, opener, body, evidence\_ids (array of sources ids), prompt\_version, model, status (draft / needs\_review / approved / rejected / sent), created\_at, updated\_at | Email drafts for Joe; Foreman never sends |
 
 **Queue pattern.** Workers claim jobs with `SELECT ... FOR UPDATE SKIP LOCKED` on `companies.status`, so several workers can run at once without Redis. Stale locks older than 15 minutes are released.
 
@@ -114,6 +125,9 @@ Foreman collects business contact info for business owners and nothing personal.
 - **Provenance.** Every stored fact has a `sources` row, which also lets us answer "where did you get my email?"
 - **Suppression list.** Anyone who opts out or asks to be removed is flagged and never exported again.
 - **CAN-SPAM** (enforced in the outreach tool): working unsubscribe, a physical mailing address, honest from-name and subject.
+- **Grounded drafts.** Email drafts state only facts present in stored evidence (company history,
+  services, reviews, the person's role). No invented facts, numbers or compliments, no fake familiarity,
+  and never personal details (family, home, health, personal social media), even if scraped text has them.
 - **Retention.** Leads with no response after 12 months get archived.
 
 ## Milestones
@@ -140,6 +154,7 @@ v0 is next. Nothing gets built past v1 until Joe is actually using the leads.
 | Catch-all domains (Workspace, M365) can't be verified | Lower verified-email rate | Mark "unverifiable", rank by pattern likelihood, lean on phone |
 | License and BBB sites change layout or block bots | Public-records stage breaks | Pluggable modules, slow rate, fail soft so the pipeline continues |
 | Claude picks the wrong decision maker | Joe emails an office manager | Evidence quotes + confidence score; Joe reviews before sending |
+| A draft states something untrue | Joe sends a wrong or creepy email | Evidence-only prompt, validation pass, `needs_review` on failure; Joe approves every draft |
 | Cold-email deliverability | Domain gets flagged | Secondary domain, warmup, low daily volume |
 | Scope creep into a SaaS | Time pulled from paying work | Stay internal until outreach books calls |
 
@@ -147,5 +162,6 @@ v0 is next. Nothing gets built past v1 until Joe is actually using the leads.
 
 - [ ] Which trades and counties does Joe target first?
 - [ ] Which outreach tool does Joe use, and what CSV columns does it need?
-- [ ] Does the NJ license lookup tie the license to a business name, or only to the individual?
+- [x] Does the NJ license lookup tie the license to a business name, or only to the individual? Only the
+  individual: the public search is person-only, so it can confirm a named owner but not find one.
 - [ ] Secondary sending domain name?
