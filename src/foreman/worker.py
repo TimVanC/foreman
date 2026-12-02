@@ -12,7 +12,16 @@ from dataclasses import dataclass, field
 from foreman import db
 from foreman.context import Context
 from foreman.fetch import Fetcher
-from foreman.stages import crawl, email_infer, extract, fallback, records, score, verify
+from foreman.stages import (
+    crawl,
+    draft,
+    email_infer,
+    extract,
+    fallback,
+    records,
+    score,
+    verify,
+)
 
 log = logging.getLogger(__name__)
 
@@ -25,6 +34,7 @@ STAGES: list[tuple[str, str, Callable]] = [
     ("verify", "enriching", verify.run),
     ("fallback", "enriching", fallback.run),
     ("score", "enriching", score.run),
+    ("draft", "enriching", draft.run),
 ]
 STAGE_NAMES = [s[0] for s in STAGES]
 
@@ -122,14 +132,16 @@ def drain_queue(workers: int = 4, limit: int | None = None,
     return stats
 
 
-def rerun(stage: str, company_ids: list[int]) -> RunStats:
+def rerun(stage: str, company_ids: list[int], *, force: bool = False) -> RunStats:
     """Re-run `stage` and everything after it, from cached pages (no re-crawl unless
     stage == 'crawl')."""
     if stage not in STAGE_NAMES:
         raise ValueError(f"unknown stage {stage!r}; choose from {', '.join(STAGE_NAMES)}")
     stats = RunStats()
     with db.connection() as conn:
-        ctx = Context(conn=conn)
+        # A re-run means inputs changed (prompt, config, people), so drafts are regenerated;
+        # approved or sent drafts are kept unless force is set.
+        ctx = Context(conn=conn, options={"regenerate_drafts": True, "force": force})
         for cid in company_ids:
             process(ctx, db.get_company(conn, cid), stats, start=stage)
         if ctx.fetcher:

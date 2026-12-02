@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { filterQuery, leads, parseFilters, sql, STATUS_LABEL } from "@/lib/db";
+import { DRAFT_LABEL, DRAFT_PILL, filterQuery, leads, parseFilters, sql, STATUS_LABEL } from "@/lib/db";
 import { suppressContact } from "./actions";
 
 export const dynamic = "force-dynamic";
@@ -148,13 +148,14 @@ export default async function LeadsPage({
             <th>Owner</th>
             <th>Best email</th>
             <th>Phone</th>
+            <th>Draft</th>
             <th>Confidence</th>
           </tr>
         </thead>
         <tbody>
           {rows.length === 0 && (
             <tr>
-              <td colSpan={5} className="empty">
+              <td colSpan={6} className="empty">
                 No leads match these filters.
               </td>
             </tr>
@@ -201,6 +202,15 @@ export default async function LeadsPage({
                 )}
               </td>
               <td className="mono">{r.phone ?? "–"}</td>
+              <td>
+                {r.draft_status ? (
+                  <Link href={`/company/${r.id}#draft`} className={`pill ${DRAFT_PILL[r.draft_status]}`}>
+                    {DRAFT_LABEL[r.draft_status] ?? r.draft_status}
+                  </Link>
+                ) : (
+                  <span className="empty">–</span>
+                )}
+              </td>
               <td className="num">
                 <span className="bar">
                   <span style={{ width: `${Math.round((r.confidence ?? 0) * 100)}%` }} />

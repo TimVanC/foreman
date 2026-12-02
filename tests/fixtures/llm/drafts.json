@@ -1,0 +1,44 @@
+{
+  "evidence": [
+    {"id": 101, "kind": "role", "snippet": "Today Mike Kowalski, President, runs the company and still does every new-system estimate himself.", "url": "https://ridgewayhvac.test/about-us"},
+    {"id": 102, "kind": "founded", "snippet": "Ridgeway Heating & Cooling was founded in 1998 by Tom Kowalski", "url": "https://ridgewayhvac.test/about-us"},
+    {"id": 103, "kind": "service", "snippet": "on call 24/7 for emergency furnace repair", "url": "https://ridgewayhvac.test/"},
+    {"id": 104, "kind": "review", "snippet": "Mike and his crew replaced our boiler in one day.", "url": "https://ridgewayhvac.test/about-us"}
+  ],
+  "grounded": {
+    "subject": "estimates at ridgeway",
+    "opener": "Saw that you still handle every new-system estimate at Ridgeway yourself.",
+    "body": "Hi Mike,\n\nSaw that you still handle every new-system estimate at Ridgeway yourself. That is a lot of evenings for an owner who is also running a 24/7 emergency furnace service. I work with small HVAC and plumbing shops on the office side: quoting, scheduling, and follow-up, so the owner gets time back without hiring another person. It may not fit how you run things, and that is fine. If it sounds useful, would you be open to a free 20-minute discovery call some time in the next couple of weeks? I can work around your schedule.\n\nThanks,",
+    "evidence_ids_used": [101, 103]
+  },
+  "invented_number": {
+    "subject": "ridgeway since 1995",
+    "opener": "Saw that Ridgeway has served Morris County since 1995.",
+    "body": "Hi Mike,\n\nSaw that Ridgeway has served Morris County since 1995. Running a shop that long means you have seen every kind of busy season and every kind of hiring headache. I work with small HVAC and plumbing shops on the office side: quoting, scheduling, and follow-up, so the owner gets time back without hiring another person. It may not fit how you run things, and that is fine. If it sounds useful, would you be open to a free 20-minute discovery call some time in the next couple of weeks? I can work around your schedule.\n\nThanks,",
+    "evidence_ids_used": [102]
+  },
+  "personal_detail": {
+    "subject": "estimates at ridgeway",
+    "opener": "Saw that you still handle every new-system estimate at Ridgeway yourself.",
+    "body": "Hi Mike,\n\nSaw that you still handle every new-system estimate at Ridgeway yourself. That must make it hard to get home to your wife and kids at a decent hour. I work with small HVAC and plumbing shops on the office side: quoting, scheduling, and follow-up, so the owner gets time back without hiring another person. It may not fit how you run things, and that is fine. If it sounds useful, would you be open to a free 20-minute discovery call some time in the next couple of weeks? I can work around your schedule.\n\nThanks,",
+    "evidence_ids_used": [101]
+  },
+  "too_long": {
+    "subject": "estimates at ridgeway",
+    "opener": "Saw that you still handle every new-system estimate at Ridgeway yourself.",
+    "body": "Hi Mike,\n\nSaw that you still handle every new-system estimate at Ridgeway yourself. That is a lot of evenings for an owner who is also running a 24/7 emergency furnace service. I work with small HVAC and plumbing shops on the office side: quoting, scheduling, and follow-up, so the owner gets time back without hiring another person. Most owners I talk to tell me the same thing: the work in the field is fine, it is the paperwork after hours that wears them down, and every new tool they try adds another login instead of taking something away. It may not fit how you run things, and that is fine. If it sounds useful, would you be open to a free 20-minute discovery call some time in the next couple of weeks? I can work around your schedule, early mornings included, and I will keep it to twenty minutes.\n\nThanks,",
+    "evidence_ids_used": [101, 103]
+  },
+  "unknown_evidence_id": {
+    "subject": "estimates at ridgeway",
+    "opener": "Saw that you still handle every new-system estimate at Ridgeway yourself.",
+    "body": "Hi Mike,\n\nSaw that you still handle every new-system estimate at Ridgeway yourself. That is a lot of evenings for an owner who is also running a 24/7 emergency furnace service. I work with small HVAC and plumbing shops on the office side: quoting, scheduling, and follow-up, so the owner gets time back without hiring another person. It may not fit how you run things, and that is fine. If it sounds useful, would you be open to a free 20-minute discovery call some time in the next couple of weeks? I can work around your schedule.\n\nThanks,",
+    "evidence_ids_used": [101, 999]
+  },
+  "hype": {
+    "subject": "a game-changer for ridgeway",
+    "opener": "I came across Ridgeway and was impressed!",
+    "body": "Hi Mike,\n\nI came across Ridgeway and was impressed! You still handle every new-system estimate yourself, which is a lot of evenings for an owner who is also running a 24/7 emergency furnace service. I work with small HVAC and plumbing shops on the office side: quoting, scheduling, and follow-up, so the owner gets time back without hiring another person. It may not fit how you run things, and that is fine. If it sounds useful, would you be open to a free 20-minute discovery call some time in the next couple of weeks?\n\nThanks,",
+    "evidence_ids_used": [101, 103]
+  }
+}

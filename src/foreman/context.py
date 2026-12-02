@@ -15,6 +15,7 @@ class Context:
     conn: Conn
     settings: Settings = field(default_factory=get_settings)
     fetcher: Fetcher | None = None
+    options: dict[str, Any] = field(default_factory=dict)  # e.g. regenerate_drafts, force
     _clients: dict[str, Any] = field(default_factory=dict)
 
     def get_fetcher(self) -> Fetcher:
@@ -23,7 +24,7 @@ class Context:
         return self.fetcher
 
     def client(self, name: str) -> Any | None:
-        """'llm' | 'verifier' | 'hunter'. None when its API key is not configured."""
+        """'llm' | 'drafter' | 'verifier' | 'hunter'. None when its API key is not configured."""
         if name in self._clients:
             return self._clients[name]
         client = None
@@ -36,6 +37,10 @@ class Context:
             from foreman.clients.millionverifier import MillionVerifier
 
             client = MillionVerifier()
+        elif name == "drafter" and s.anthropic_api_key:
+            from foreman.clients.drafter import ClaudeDrafter
+
+            client = ClaudeDrafter()
         elif name == "hunter" and s.hunter_api_key:
             from foreman.clients.hunter import Hunter
 

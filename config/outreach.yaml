@@ -1,0 +1,54 @@
+# The pitch for Foreman's email drafts. Edit this to change what drafts say; no code changes
+# needed. After editing, regenerate drafts with: foreman rerun --stage draft
+#
+# Values in <angle brackets> are placeholders. Drafts are marked needs_review until they are
+# replaced, so nothing with a placeholder can be exported as ready to send.
+
+sender_name: "<Joe's full name>"
+sender_title: "<Joe's title>"
+company_name: "VanHaus"
+
+# What VanHaus offers trade owners, in one or two plain sentences. The draft paraphrases
+# this; it is the only claim about VanHaus the email may make.
+offer: "<One or two sentences on what VanHaus does for small trade companies.>"
+
+# The single ask in every email.
+call_to_action: "a free 20-minute discovery call"
+
+# Appended to the body by Foreman, not written by the model.
+signature: |
+  <Joe's full name>
+  <Joe's title>, VanHaus
+
+# Drafts are only written when the primary contact's decision_maker_score is at least this.
+# 0.6 = medium confidence, 0.85 = high.
+min_confidence: 0.6
+
+body_words:
+  min: 80
+  max: 120
+
+# Phrases that never appear in a draft (case-insensitive).
+banned_phrases:
+  - "I hope this email finds you well"
+  - "I hope this finds you well"
+  - "I came across"
+  - "I stumbled upon"
+  - "game-changer"
+  - "game changer"
+  - "revolutionize"
+  - "cutting-edge"
+  - "synergy"
+  - "leverage"
+  - "skyrocket"
+  - "unlock"
+  - "supercharge"
+  - "world-class"
+  - "best-in-class"
+  - "I was impressed"
+  - "I love what you"
+  - "big fan"
+  - "quick question"
+  - "touch base"
+  - "circle back"
+  - "just following up"

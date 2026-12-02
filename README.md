@@ -32,11 +32,15 @@ foreman rerun --stage verify --domain acmehvac.com
 foreman status                                # queue, hit rates vs targets, cost per company
 foreman suppress someone@acmehvac.com         # opt-out: never exported again
 foreman retry                                 # failed companies back to pending
+foreman draft --company acmehvac.com          # draft (or redraft) one company's email
+foreman rerun --stage draft                   # regenerate drafts after a prompt/config change
 ```
 
 The CSV needs a `url` (or `website` / `domain`) column; `name`, `trade`, `county`,
 `state`, `phone` are optional. Export columns: company, domain, trade, county, owner_name,
-role, best_email, email_status, email_origin, phone, confidence, evidence, source_urls.
+role, best_email, email_status, email_origin, phone, confidence, evidence, source_urls,
+subject, opener, body, draft_status. The draft columns are filled only for drafts that are
+`draft` (ready for review) or `approved`; `body` includes the signature.
 
 `email_status` meanings: `valid` (mailbox confirmed), `unverifiable` (catch-all domain:
 the server accepts everything, so it can't be confirmed), `risky`, `unknown`, `invalid`
@@ -77,6 +81,29 @@ npx vercel deploy --prod --scope tims-projects-6e08583a
 | verify | MillionVerifier, stops at the first valid address, catch-all → `unverifiable` |
 | fallback | Hunter Email Finder, only when no owner email is valid |
 | score | decision-maker score, primary person, best email and phone |
+| draft | Sonnet writes a grounded cold email (subject, opener, 80–120 word body) from Joe; checked against the evidence, regenerated once, else `needs_review`. Never sends. |
+
+## Email drafts
+
+Stage 9 writes one short cold email per company for Joe to edit and send from his outreach
+tool. Foreman never sends anything.
+
+- **Who gets one:** the primary contact scores at least `min_confidence` (0.6) in
+  `config/outreach.yaml`, is a current decision maker, and has a best email that is not
+  invalid or suppressed.
+- **What it may say:** only facts from stored evidence: the company facts extraction
+  collects (founding year, services, service area, licenses, reviews, owner replies) and the
+  person's role quotes. The draft lists the `sources` ids it used.
+- **Checks:** body length, cited ids, every number present in the cited evidence, greeting
+  name, banned phrases, personal details (family, health, home, personal social media), no
+  links; then a Haiku grounding check, claim by claim. One retry with the problems listed,
+  then `needs_review` with the reasons.
+- **The pitch:** `config/outreach.yaml` (sender, offer, call to action, signature, banned
+  phrases). While it still has `<placeholders>`, every draft is held as `needs_review`.
+- **Review:** the dashboard's company page shows the draft, the evidence behind it, and
+  Approve / Reject / Mark sent buttons. Each regeneration is a new row in `drafts`; approved
+  and sent drafts are only redrafted with `--force`.
+- **Prompts:** `prompts/draft_email_v1.md` (writer), `prompts/draft_check_v1.md` (checker).
 
 ## Public-records sources
 

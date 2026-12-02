@@ -158,3 +158,16 @@ Everything runs on the Neon `main` branch (project `foreman`); there is no separ
 - `GOOGLE_PLACES_API_KEY`, `MILLIONVERIFIER_API_KEY`, `HUNTER_API_KEY`.
 - The NJ license and BBB modules need a live check against the real sites
   (layout and bot rules change); they are written fail-soft until then.
+
+## Stage 9: email drafts (added 2026-12-02)
+
+See the README's "Email drafts" section for behaviour. Implementation notes:
+
+- `extract_v3` adds `company_facts` (kind + verbatim quote). Facts are kept only if the quote
+  is on the page, the kind is known, and `util/personal.py` finds no personal detail. They are
+  stored as `sources` rows with `entity_type='company'`, `field='fact:<kind>:<hash>'`.
+- `stages/draft.py`: eligibility, evidence gathering, Sonnet 5.5 draft with server-side
+  refusal fallback, deterministic validation, Haiku grounding check, one retry, store.
+- `drafts` (migrations 003, 004): one row per generation; newest is current; `signature` is
+  snapshotted so every export renders the same email.
+- The dashboard role may read drafts and update only `status`.

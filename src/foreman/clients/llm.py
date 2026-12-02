@@ -15,7 +15,7 @@ from foreman.config import get_settings
 
 log = logging.getLogger(__name__)
 
-PROMPT_VERSION = "extract_v2"
+PROMPT_VERSION = "extract_v3"
 
 
 class PersonOut(BaseModel):
@@ -31,6 +31,17 @@ class ContactOut(BaseModel):
     belongs_to: str
 
 
+FACT_KINDS = (
+    "founded", "years_in_business", "service", "service_area", "license", "certification",
+    "review", "review_reply", "award", "team_size", "specialty",
+)
+
+
+class FactOut(BaseModel):
+    kind: str
+    quote: str
+
+
 class PageExtraction(BaseModel):
     people: list[PersonOut]
     emails: list[ContactOut]
@@ -38,6 +49,7 @@ class PageExtraction(BaseModel):
     company_name: str
     ambiguous: bool
     notes: str
+    company_facts: list[FactOut] = []  # added in extract_v3; older cached outputs lack it
 
 
 @dataclass

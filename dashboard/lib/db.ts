@@ -56,6 +56,12 @@ export type Lead = {
   email_origin: string | null;
   phone: string | null;
   source_urls: string[] | null;
+  draft_id: number | null;
+  draft_status: string | null;
+  subject: string | null;
+  opener: string | null;
+  body: string | null;
+  signature: string | null;
 };
 
 // Same rules as the Python export: done companies, primary person, best non-suppressed contacts.
@@ -70,8 +76,10 @@ export async function leads(f: Filters): Promise<Lead[]> {
               FROM sources s
              WHERE s.source_url IS NOT NULL AND (
                    (s.entity_type = 'person' AND s.entity_id = p.id)
-                OR (s.entity_type = 'contact' AND s.entity_id = e.id))) AS source_urls
+                OR (s.entity_type = 'contact' AND s.entity_id = e.id))) AS source_urls,
+           d.id AS draft_id, d.status AS draft_status, d.subject, d.opener, d.body, d.signature
       FROM companies c
+      LEFT JOIN LATERAL (SELECT * FROM drafts WHERE company_id = c.id ORDER BY id DESC LIMIT 1) d ON true
       LEFT JOIN people p ON p.company_id = c.id AND p.is_primary
       LEFT JOIN contacts e ON e.company_id = c.id AND e.type = 'email' AND e.is_best AND NOT e.suppressed
       LEFT JOIN contacts ph ON ph.company_id = c.id AND ph.type = 'phone' AND ph.is_best AND NOT ph.suppressed
@@ -88,6 +96,30 @@ export async function leads(f: Filters): Promise<Lead[]> {
       (!f.verifiedOnly || r.email_status === "valid") &&
       (!f.ownerOnly || !!r.owner_name),
   );
+}
+
+/** Drafts Joe can use; needs_review and rejected stay out of exports. */
+export const EXPORTABLE_DRAFT = new Set(["draft", "approved"]);
+
+export const DRAFT_LABEL: Record<string, string> = {
+  draft: "Ready for review",
+  needs_review: "Needs review",
+  approved: "Approved",
+  rejected: "Rejected",
+  sent: "Sent",
+};
+
+/** The draft's CSS pill class, reusing the email-status colours. */
+export const DRAFT_PILL: Record<string, string> = {
+  draft: "unknown",
+  needs_review: "risky",
+  approved: "valid",
+  rejected: "invalid",
+  sent: "valid",
+};
+
+export function fullBody(body: string, signature: string | null): string {
+  return `${body.trimEnd()}\n${signature ?? ""}`.trim();
 }
 
 export const STATUS_LABEL: Record<string, string> = {

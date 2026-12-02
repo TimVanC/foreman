@@ -50,6 +50,26 @@ export async function addCompanies(formData: FormData) {
   redirect(`/add?added=${added}&known=${known}`);
 }
 
+const DRAFT_TRANSITIONS: Record<string, string[]> = {
+  draft: ["approved", "rejected"],
+  needs_review: ["approved", "rejected"],
+  approved: ["sent", "rejected"],
+  rejected: ["approved"],
+  sent: [],
+};
+
+/** Joe's review decision on a draft. Foreman never sends; "sent" is Joe's own record. */
+export async function setDraftStatus(formData: FormData) {
+  const id = Number(formData.get("draftId"));
+  const next = String(formData.get("status") ?? "");
+  if (!Number.isInteger(id) || id <= 0) return;
+  const [row] = (await sql`SELECT status FROM drafts WHERE id = ${id}`) as { status: string }[];
+  if (!row || !(DRAFT_TRANSITIONS[row.status] ?? []).includes(next)) return;
+  await sql`UPDATE drafts SET status = ${next}, updated_at = now() WHERE id = ${id}`;
+  revalidatePath("/");
+  revalidatePath("/company/[id]", "page");
+}
+
 /** Put failed companies back in the queue. */
 export async function retryFailed() {
   await sql`UPDATE companies SET status = 'pending', updated_at = now()

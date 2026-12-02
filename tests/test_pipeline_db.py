@@ -86,6 +86,33 @@ class FakeLLM:
         return LLMResult(output=out, model=model, input_tokens=1000, output_tokens=200)
 
 
+class FakeDrafterDB:
+    """Writes a draft citing the first evidence id it was given."""
+
+    def __init__(self):
+        self.calls = 0
+
+    def draft(self, *, system, user):
+        import json as _json
+        import re as _re
+
+        from foreman.clients.drafter import Call, DraftOut
+
+        self.calls += 1
+        payload = _json.loads(_re.search(r"<draft_inputs>\n(.*)\n</draft_inputs>", user, _re.S)[1])
+        first = payload["evidence"][0]["id"]
+        words = " ".join(["word"] * 85)
+        body = f"Hi Mike,\n\nSaw your estimate note. {words}\n\nThanks,"
+        return Call(DraftOut(subject="estimates", opener="Saw your estimate note.", body=body,
+                             evidence_ids_used=[first]), "claude-sonnet-5-5", 100, 50)
+
+    def check(self, *, user):
+        from foreman.clients.drafter import Call, CheckOut
+
+        return Call(CheckOut(unsupported_claims=[], personal_details=[], fake_familiarity=[],
+                             grounded=True), "claude-haiku-5-5", 10, 5)
+
+
 class FakeVerifier:
     def __init__(self):
         self.seen = []
@@ -132,6 +159,8 @@ def test_full_pipeline(conn, monkeypatch):
     ctx.set_client("llm", FakeLLM())
     ctx.set_client("verifier", verifier)
     ctx.set_client("hunter", None)
+    drafter = FakeDrafterDB()
+    ctx.set_client("drafter", drafter)
     stats = RunStats()
     process(ctx, company, stats)
     assert stats.errors == []
@@ -161,6 +190,18 @@ def test_full_pipeline(conn, monkeypatch):
     assert rows[0]["best_email"] == "mike.kowalski@ridgewayhvac.test"
     assert rows[0]["phone"] == "(973) 555-0177"
     assert "about-us" in rows[0]["source_urls"]
+
+    # Stage 9: one draft, citing only this company's evidence. The shipped outreach config
+    # is a template with placeholders, so it is held for review and kept out of the export.
+    d = conn.execute("SELECT * FROM drafts").fetchone()
+    ev_ids = {r["id"] for r in conn.execute(
+        "SELECT id FROM sources WHERE (entity_type='company' AND entity_id=%s)"
+        " OR (entity_type='person' AND entity_id IN (SELECT id FROM people WHERE company_id=%s))",
+        (company["id"], company["id"]))}
+    assert d["person_id"] == mike["id"] and set(d["evidence_ids"]) <= ev_ids
+    assert d["status"] == "needs_review" and "placeholders" in d["review_notes"]
+    assert rows[0]["subject"] == "" and rows[0]["draft_status"] == "needs_review"
+    assert drafter.calls == 1
 
     # Suppression: the contact disappears from the export and stays suppressed on re-run.
     conn.execute("UPDATE contacts SET suppressed=true WHERE value=%s", (best["value"],))

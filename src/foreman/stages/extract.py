@@ -7,6 +7,7 @@ text, so a hallucinated name or email never reaches the database.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import re
 from dataclasses import dataclass, field
@@ -14,12 +15,19 @@ from dataclasses import dataclass, field
 from psycopg.types.json import Jsonb
 
 from foreman import repo, storage, usage
-from foreman.clients.llm import PROMPT_VERSION, Extractor, LLMResult, PageExtraction
+from foreman.clients.llm import (
+    FACT_KINDS,
+    PROMPT_VERSION,
+    Extractor,
+    LLMResult,
+    PageExtraction,
+)
 from foreman.context import Context
 from foreman.util.contacts import extract_emails, extract_phones, is_role_inbox, normalize_phone
 from foreman.util.domains import FREEMAIL_DOMAINS
 from foreman.util.html import normalize_ws, page_text
 from foreman.util.names import ascii_fold, clean_token, name_key, split_name
+from foreman.util.personal import is_personal
 
 log = logging.getLogger(__name__)
 
@@ -43,12 +51,20 @@ class ContactFinding:
 
 
 @dataclass
+class FactFinding:
+    kind: str
+    quote: str
+
+
+@dataclass
 class PageFindings:
     url: str
     people: list[PersonFinding] = field(default_factory=list)
     emails: list[ContactFinding] = field(default_factory=list)
     phones: list[ContactFinding] = field(default_factory=list)
+    facts: list[FactFinding] = field(default_factory=list)
     dropped: list[str] = field(default_factory=list)  # names rejected by validation
+    dropped_facts: list[str] = field(default_factory=list)
 
 
 def _name_on_page(full_name: str, norm_text: str) -> bool:
@@ -86,6 +102,19 @@ def analyze_page(html: str, url: str, extraction: PageExtraction | None,
                 PersonFinding(name, p.role.strip(), p.evidence.strip(), round(conf, 3),
                               p.is_decision_maker)
             )
+
+    if extraction is not None:
+        seen: set[str] = set()
+        for fact in extraction.company_facts:
+            quote = fact.quote.strip().strip("\"'“”")
+            kind = fact.kind.strip().lower()
+            key = normalize_ws(quote)
+            if (kind not in FACT_KINDS or not _evidence_on_page(quote, norm)
+                    or is_personal(quote) or key in seen):
+                findings.dropped_facts.append(quote)
+                continue
+            seen.add(key)
+            findings.facts.append(FactFinding(kind, quote))
 
     known = {name_key(p.full_name): p.full_name for p in findings.people}
 
@@ -177,6 +206,10 @@ def save_findings(ctx: Context, company_id: int, f: PageFindings) -> None:
         pid = person_ids.get(ph.owner) if ph.owner else None
         cid = repo.upsert_contact(conn, company_id, "phone", ph.value, "scraped", person_id=pid)
         repo.add_source(conn, "contact", cid, "phone", f.url, ph.value)
+    for fact in f.facts:
+        digest = hashlib.sha1(normalize_ws(fact.quote).encode()).hexdigest()[:10]
+        repo.add_source(conn, "company", company_id, f"fact:{fact.kind}:{digest}", f.url,
+                        fact.quote)
 
 
 def run(ctx: Context, company: dict, llm: Extractor | None = None) -> int:

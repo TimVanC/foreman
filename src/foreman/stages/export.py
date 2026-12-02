@@ -11,6 +11,7 @@ from foreman.db import Conn
 COLUMNS = [
     "company", "domain", "trade", "county", "owner_name", "role", "best_email",
     "email_status", "email_origin", "phone", "confidence", "evidence", "source_urls",
+    "subject", "opener", "body", "draft_status",
 ]
 
 QUERY = """
@@ -22,8 +23,11 @@ SELECT c.id, c.name, c.domain, c.trade, c.county,
           FROM sources s
          WHERE s.source_url IS NOT NULL AND (
                (s.entity_type='person' AND s.entity_id = p.id)
-            OR (s.entity_type='contact' AND s.entity_id = e.id))) AS source_urls
+            OR (s.entity_type='contact' AND s.entity_id = e.id))) AS source_urls,
+       d.subject, d.opener, d.body, d.signature, d.status AS draft_status
   FROM companies c
+  LEFT JOIN LATERAL (SELECT * FROM drafts WHERE company_id=c.id ORDER BY id DESC LIMIT 1) d
+         ON true
   LEFT JOIN people p ON p.company_id=c.id AND p.is_primary
   LEFT JOIN contacts e ON e.company_id=c.id AND e.type='email' AND e.is_best AND NOT e.suppressed
   LEFT JOIN contacts ph ON ph.company_id=c.id AND ph.type='phone' AND ph.is_best
@@ -58,6 +62,22 @@ def to_row(r: dict) -> dict:
         "confidence": f"{(r['decision_maker_score'] or 0):.2f}",
         "evidence": (r["evidence"] or "").replace("\n", " ")[:300],
         "source_urls": r["source_urls"] or "",
+        # Only drafts Joe can use: draft or approved. needs_review/rejected stay out.
+        **draft_columns(r),
+    }
+
+
+def draft_columns(r: dict) -> dict:
+    status = r.get("draft_status")
+    if status not in ("draft", "approved"):
+        return {"subject": "", "opener": "", "body": "", "draft_status": status or ""}
+    from foreman.stages.draft import full_body
+
+    return {
+        "subject": r["subject"],
+        "opener": r["opener"],
+        "body": full_body(r["body"], r.get("signature")),
+        "draft_status": status,
     }
 
 

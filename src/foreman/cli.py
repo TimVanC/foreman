@@ -101,8 +101,9 @@ def rerun_cmd(
     stage: Annotated[str, typer.Option(help=f"One of: {', '.join(STAGE_NAMES)}")],
     domain: Annotated[list[str] | None, typer.Option(help="Only these domains")] = None,
     status: Annotated[str, typer.Option(help="Which companies when no --domain")] = "done",
+    force: Annotated[bool, typer.Option("--force", help="Also redraft approved/sent")] = False,
 ) -> None:
-    """Re-run a stage and everything after it, from cached HTML."""
+    """Re-run a stage and everything after it, from cached HTML. Regenerates drafts."""
     with db.connection() as conn:
         if domain:
             ids = [r["id"] for r in conn.execute(
@@ -110,8 +111,40 @@ def rerun_cmd(
         else:
             ids = [r["id"] for r in conn.execute(
                 "SELECT id FROM companies WHERE status=%s ORDER BY id", (status,))]
-    stats = rerun(stage, ids)
+    stats = rerun(stage, ids, force=force)
     console.print(f"rerun {stage}: {stats.done} done, {stats.failed} failed")
+    for err in stats.errors[:20]:
+        console.print(f"  [red]failed[/red] {err}")
+
+
+@app.command(name="draft")
+def draft_cmd(
+    company: Annotated[str, typer.Option("--company", help="Company domain")],
+    force: Annotated[bool, typer.Option("--force", help="Redraft even if approved/sent")] = False,
+) -> None:
+    """Draft (or redraft) the outreach email for one company. Never sends anything."""
+    from foreman.stages import draft as draft_stage
+    from foreman.util.domains import domain_of
+
+    with db.connection() as conn:
+        db.migrate(conn)
+        row = conn.execute("SELECT * FROM companies WHERE domain=%s",
+                           (domain_of(company) or company,)).fetchone()
+        if row is None:
+            raise typer.BadParameter(f"{company} is not in Foreman")
+        ctx = Context(conn=conn, options={"regenerate_drafts": True, "force": force})
+        outcome = draft_stage.run(ctx, row)
+        console.print(f"{row['domain']}: {outcome}")
+        d = draft_stage.current_draft(conn, row["id"])
+        if d is not None and not outcome.startswith("skipped"):
+            console.print()
+            console.print(f"[bold]Subject:[/bold] {d['subject']}")
+            console.print()
+            console.print(draft_stage.full_body(d["body"], d["signature"]), markup=False)
+            if d["review_notes"]:
+                console.print()
+                console.print("[yellow]Needs review:[/yellow]")
+                console.print(d["review_notes"], markup=False)
 
 
 @app.command()

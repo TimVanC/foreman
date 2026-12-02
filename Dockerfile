@@ -21,5 +21,6 @@ RUN pip install -e ".[browser]" \
 
 COPY migrations ./migrations
 COPY prompts ./prompts
+COPY config ./config
 
 CMD ["foreman", "run", "--no-export", "--workers", "4"]

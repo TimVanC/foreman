@@ -164,12 +164,13 @@ def reset_derived(conn: Conn, company_id: int) -> None:
     conn.execute(
         """
         DELETE FROM sources WHERE
-            (entity_type='person' AND entity_id IN (SELECT id FROM people WHERE company_id=%s))
+            (entity_type='company' AND entity_id=%s AND field LIKE 'fact:%%')
+         OR (entity_type='person' AND entity_id IN (SELECT id FROM people WHERE company_id=%s))
          OR (entity_type='contact' AND entity_id IN (
                 SELECT id FROM contacts WHERE company_id=%s AND origin='pattern'
                    AND verification_status='unknown' AND NOT suppressed))
         """,
-        (company_id, company_id),
+        (company_id, company_id, company_id),
     )
     conn.execute(
         "DELETE FROM contacts WHERE company_id=%s AND origin='pattern'"
