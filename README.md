@@ -16,7 +16,7 @@ py -3.12 -m venv .venv
 copy .env.example .env                                # then fill in the keys
 ```
 
-`.env` needs `DATABASE_URL` (Neon pooled string, `dev` branch while testing) and the API
+`.env` needs `DATABASE_URL` (Neon pooled string for the `foreman` project's `main` branch) and the API
 keys. Missing paid keys degrade gracefully: no MillionVerifier key means emails stay
 `unknown`; no Hunter key skips the fallback; no Anthropic key means regex-only extraction.
 
@@ -80,7 +80,7 @@ Add a source: write a module with `applies()` and `lookup()`, decorate the class
 
 Unit tests use synthetic fixtures in `tests/fixtures` (fictional `.test` businesses).
 `tests/test_pipeline_db.py` runs the whole pipeline against Postgres with fake network
-clients; set `TEST_DATABASE_URL` (a Neon `dev` branch) to enable it. It works in a
+clients; set `TEST_DATABASE_URL` (in `.env` is fine; the `main` branch is fine) to enable it. It works in a
 throwaway schema and drops it afterwards.
 
 ## Rules this code enforces

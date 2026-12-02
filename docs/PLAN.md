@@ -148,11 +148,13 @@ contacts never appear; the next-best contact is used instead.
 3. Extract (regex + LLM) with fixtures and tests.
 4. Email inference + verify + Hunter + score.
 5. Public-records modules.
-6. Export, README, end-to-end run on the Neon `dev` branch.
+6. Export, README, end-to-end run on Neon.
+
+Everything runs on the Neon `main` branch (project `foreman`); there is no separate
+`dev` branch. Tests that need a database work in a throwaway schema and drop it.
 
 ## Needs from Tim before an end-to-end run
 
-- `DATABASE_URL` for the Neon `dev` branch (pooled string).
 - `GOOGLE_PLACES_API_KEY`, `MILLIONVERIFIER_API_KEY`, `HUNTER_API_KEY`.
 - The NJ license and BBB modules need a live check against the real sites
   (layout and bot rules change); they are written fail-soft until then.

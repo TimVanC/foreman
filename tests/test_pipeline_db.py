@@ -1,7 +1,7 @@
 """End-to-end pipeline against a real Postgres, with fake network clients.
 
-Runs only when TEST_DATABASE_URL is set (use a Neon `dev` branch, direct or pooled).
-Everything happens in a throwaway schema that is dropped afterwards.
+Runs only when TEST_DATABASE_URL is set (in the environment or .env). Everything happens
+in a throwaway schema that is dropped afterwards, so it is safe on the production branch.
 """
 
 from __future__ import annotations
@@ -11,11 +11,13 @@ import uuid
 
 import psycopg
 import pytest
+from dotenv import load_dotenv
 from psycopg.rows import dict_row
 
 from foreman import db
 from foreman.clients.llm import LLMResult, PageExtraction
 from foreman.clients.millionverifier import Verification
+from foreman.config import ROOT
 from foreman.context import Context
 from foreman.fetch import FetchResult
 from foreman.stages import export
@@ -24,7 +26,10 @@ from foreman.worker import RunStats, process
 
 from .conftest import html, llm_json
 
-URL = os.environ.get("TEST_DATABASE_URL")
+load_dotenv(ROOT / ".env")
+# Direct endpoint, not the pooler: the test sets search_path for its session, which
+# PgBouncer's transaction mode would not keep.
+URL = (os.environ.get("TEST_DATABASE_URL") or "").replace("-pooler.", ".") or None
 pytestmark = pytest.mark.skipif(not URL, reason="TEST_DATABASE_URL not set")
 
 SITE = "https://ridgewayhvac.test"
