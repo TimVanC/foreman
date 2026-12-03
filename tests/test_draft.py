@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import dataclasses
+
 import pytest
 
 from foreman.clients.drafter import Call, CheckOut, DraftOut
@@ -128,10 +130,14 @@ def test_check_problems():
                    "fake familiarity: as a longtime customer"]
 
 
+TEMPLATE_CFG = dataclasses.replace(CFG, sender_name="<Joe's full name>",
+                                   signature="<Joe's full name>\nPartner, VanHaus")
+
+
 def test_placeholders_detected():
-    cfg = draft.load_outreach()
-    assert "<Joe's full name>" in cfg.placeholders()  # shipped config is a template
+    assert TEMPLATE_CFG.placeholders() == ["<Joe's full name>"]
     assert CFG.placeholders() == []
+    assert draft.load_outreach().placeholders() == []  # shipped config is filled in
 
 
 def test_personal_facts_dropped_at_extraction():
@@ -209,8 +215,7 @@ def test_grounding_check_failure_marks_needs_review(fx):
 
 def test_placeholder_config_forces_review(fx):
     evidence, drafts = fx
-    cfg = draft.load_outreach()
     fake = FakeDrafter([drafts["grounded"]])
-    result = draft.generate(NoConnCtx(), fake, RCPT, evidence, cfg)
+    result = draft.generate(NoConnCtx(), fake, RCPT, evidence, TEMPLATE_CFG)
     assert result.status == "needs_review"
     assert any("placeholders" in n for n in result.notes)

@@ -191,16 +191,17 @@ def test_full_pipeline(conn, monkeypatch):
     assert rows[0]["phone"] == "(973) 555-0177"
     assert "about-us" in rows[0]["source_urls"]
 
-    # Stage 9: one draft, citing only this company's evidence. The shipped outreach config
-    # is a template with placeholders, so it is held for review and kept out of the export.
+    # Stage 9: one draft, citing only this company's evidence. It passes every check, so it
+    # is ready for review and goes into the export.
     d = conn.execute("SELECT * FROM drafts").fetchone()
     ev_ids = {r["id"] for r in conn.execute(
         "SELECT id FROM sources WHERE (entity_type='company' AND entity_id=%s)"
         " OR (entity_type='person' AND entity_id IN (SELECT id FROM people WHERE company_id=%s))",
         (company["id"], company["id"]))}
     assert d["person_id"] == mike["id"] and set(d["evidence_ids"]) <= ev_ids
-    assert d["status"] == "needs_review" and "placeholders" in d["review_notes"]
-    assert rows[0]["subject"] == "" and rows[0]["draft_status"] == "needs_review"
+    assert d["status"] == "draft", d["review_notes"]
+    assert rows[0]["subject"] == "estimates" and rows[0]["draft_status"] == "draft"
+    assert rows[0]["body"].endswith("Joe Chiusano\nPartner, Business Development, VanHaus")
     assert drafter.calls == 1
 
     # Suppression: the contact disappears from the export and stays suppressed on re-run.

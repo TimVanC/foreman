@@ -10,7 +10,10 @@ company_name: "VanHaus"
 
 # What VanHaus offers trade owners, in one or two plain sentences. The draft paraphrases
 # this; it is the only claim about VanHaus the email may make.
-offer: "<One or two sentences on what VanHaus does for small trade companies.>"
+offer: >-
+  VanHaus builds custom software for trade companies. We automate the work your office is
+  still doing by hand in spreadsheets, on paper, and over the phone, and wire it into the
+  systems you already run like Housecall Pro and QuickBooks.
 
 # The single ask in every email.
 call_to_action: "a free 20-minute discovery call"
