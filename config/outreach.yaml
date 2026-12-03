@@ -4,8 +4,8 @@
 # Values in <angle brackets> are placeholders. Drafts are marked needs_review until they are
 # replaced, so nothing with a placeholder can be exported as ready to send.
 
-sender_name: "<Joe's full name>"
-sender_title: "<Joe's title>"
+sender_name: "Joe Chiusano"
+sender_title: "Partner, Business Development"
 company_name: "VanHaus"
 
 # What VanHaus offers trade owners, in one or two plain sentences. The draft paraphrases
@@ -17,8 +17,8 @@ call_to_action: "a free 20-minute discovery call"
 
 # Appended to the body by Foreman, not written by the model.
 signature: |
-  <Joe's full name>
-  <Joe's title>, VanHaus
+  Joe Chiusano
+  Partner, Business Development, VanHaus
 
 # Drafts are only written when the primary contact's decision_maker_score is at least this.
 # 0.6 = medium confidence, 0.85 = high.
