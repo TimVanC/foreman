@@ -255,3 +255,47 @@ def test_current_owner_page_beats_history_page(conn):
                        evidence="founded in 1988", is_decision_maker=False)
     row = conn.execute("SELECT * FROM people WHERE id=%s", (pid,)).fetchone()
     assert row["is_decision_maker"] is True and row["role"] == "Owner"
+
+
+def test_dashboard_search_queues_companies(conn, monkeypatch):
+    """A search saved by the dashboard is run per county through Places, and the companies
+    it finds are queued with the trade label and a link back to the search."""
+    from contextlib import contextmanager
+
+    from foreman.clients import places
+    from foreman.stages import search
+
+    @contextmanager
+    def same_conn():
+        yield conn
+        conn.commit()
+
+    monkeypatch.setattr(search.db, "connection", same_conn)
+    queries = []
+
+    def fake_search(query, max_results=60, api_key=None):
+        queries.append(query)
+        county = query.split(" in ")[1].split(",")[0].split()[0].lower()
+        found = [places.Place(place_id=f"p-{county}", name=f"{county} plumbing",
+                              website=f"https://{county}plumbing.test/", phone="(973) 555-0100"),
+                 places.Place(place_id="p-shared", name="Shared Plumbing",
+                              website="https://sharedplumbing.test/", phone=None)]
+        return found, 1
+
+    monkeypatch.setattr(places, "search", fake_search)
+    conn.execute("INSERT INTO searches (trade, query, state, counties, created_by)"
+                 " VALUES ('Plumbing', 'plumbers', 'NJ', %s, 'tim')",
+                 (["Morris County", "Sussex County"],))
+    conn.commit()
+
+    assert search.run_queued() == 1
+    assert queries == ["plumbers in Morris County, NJ", "plumbers in Sussex County, NJ"]
+    s = conn.execute("SELECT * FROM searches").fetchone()
+    assert (s["status"], s["found"], s["added"], s["known"]) == ("done", 4, 3, 1)
+    rows = conn.execute("SELECT domain, trade, county, state, status, search_id FROM companies"
+                        " ORDER BY domain").fetchall()
+    assert [r["domain"] for r in rows] == ["morrisplumbing.test", "sharedplumbing.test",
+                                           "sussexplumbing.test"]
+    assert all(r["trade"] == "Plumbing" and r["state"] == "NJ" and r["status"] == "pending"
+               and r["search_id"] == s["id"] for r in rows)
+    assert search.run_queued() == 0  # nothing left to run

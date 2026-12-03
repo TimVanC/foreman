@@ -27,6 +27,7 @@ class CompanyIn:
     state: str | None = None
     phone: str | None = None
     places_id: str | None = None
+    search_id: int | None = None
 
     @property
     def domain(self) -> str:
@@ -74,7 +75,10 @@ def read_csv(path: Path, *, trade: str | None = None, county: str | None = None,
         return out
 
 
-def from_places(ctx: Context, trade: str, county: str, *, max_results: int = 60) -> list[CompanyIn]:
+def from_places(ctx: Context, trade: str, county: str, *, max_results: int = 60,
+                label: str | None = None, search_id: int | None = None) -> list[CompanyIn]:
+    """Search Places for `trade` (the search phrase, e.g. "plumbers") in `county`. `label` is
+    the trade stored on each company (e.g. "Plumbing"); it defaults to the search phrase."""
     from foreman.clients import places
 
     query = f"{trade} in {county}"
@@ -88,8 +92,8 @@ def from_places(ctx: Context, trade: str, county: str, *, max_results: int = 60)
             log.info("skipping %s: no website on Places", p.name)
             continue
         out.append(
-            CompanyIn(website=p.website, name=p.name, trade=trade, county=county, state=state,
-                      phone=p.phone, places_id=p.place_id)
+            CompanyIn(website=p.website, name=p.name, trade=label or trade, county=county,
+                      state=state, phone=p.phone, places_id=p.place_id, search_id=search_id)
         )
     return out
 
@@ -98,8 +102,9 @@ def upsert_company(conn: Conn, c: CompanyIn) -> tuple[int, bool]:
     """Insert or fill in blanks on an existing company. Returns (id, inserted)."""
     row = conn.execute(
         """
-        INSERT INTO companies (domain, website, name, trade, county, state, phone, places_id)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+        INSERT INTO companies (domain, website, name, trade, county, state, phone, places_id,
+                               search_id)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
         ON CONFLICT (domain) DO UPDATE SET
             website   = COALESCE(companies.website, EXCLUDED.website),
             name      = COALESCE(companies.name, EXCLUDED.name),
@@ -108,11 +113,12 @@ def upsert_company(conn: Conn, c: CompanyIn) -> tuple[int, bool]:
             state     = COALESCE(companies.state, EXCLUDED.state),
             phone     = COALESCE(companies.phone, EXCLUDED.phone),
             places_id = COALESCE(companies.places_id, EXCLUDED.places_id),
+            search_id = COALESCE(companies.search_id, EXCLUDED.search_id),
             updated_at = now()
         RETURNING id, (xmax = 0) AS inserted
         """,
         (c.domain, c.website, c.name, c.trade, c.county, c.state,
-         normalize_phone(c.phone or "") or c.phone, c.places_id),
+         normalize_phone(c.phone or "") or c.phone, c.places_id, c.search_id),
     ).fetchone()
     return row["id"], row["inserted"]
 

@@ -1,0 +1,481 @@
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { setDraftStatus, suppressContact } from "@/app/actions";
+import { Badge, EmailBadge, Match } from "@/components/badges";
+import { IconArrowLeft, IconExternal, IconGlobe, IconMapPin, IconMail, IconPhone, IconWrench } from "@/components/icons";
+import { DRAFT_LABEL, DRAFT_TONE, fullBody, matchLevel, ORIGIN_LABEL, sql } from "@/lib/db";
+
+export const dynamic = "force-dynamic";
+
+type Company = {
+  id: number;
+  name: string | null;
+  domain: string;
+  website: string | null;
+  trade: string | null;
+  county: string | null;
+  state: string | null;
+  status: string;
+  error: string | null;
+  email_provider: string | null;
+  catch_all: boolean | null;
+};
+type Person = {
+  id: number;
+  full_name: string;
+  role: string | null;
+  decision_maker_score: number;
+  is_primary: boolean;
+  is_decision_maker: boolean | null;
+  evidence: string | null;
+};
+type Contact = {
+  id: number;
+  person_id: number | null;
+  type: string;
+  value: string;
+  origin: string;
+  verification_status: string;
+  is_best: boolean;
+  is_role_inbox: boolean;
+  suppressed: boolean;
+};
+type Source = {
+  id: number;
+  entity_type: string;
+  entity_id: number;
+  field: string;
+  source_url: string | null;
+  snippet: string | null;
+};
+type Draft = {
+  id: number;
+  subject: string;
+  body: string;
+  signature: string | null;
+  evidence_ids: number[];
+  status: string;
+  review_notes: string | null;
+  attempts: number;
+  created_at: string;
+};
+
+const NEXT_ACTIONS: Record<string, { status: string; label: string; kind: string }[]> = {
+  draft: [
+    { status: "approved", label: "Approve", kind: "success" },
+    { status: "rejected", label: "Reject", kind: "danger" },
+  ],
+  needs_review: [
+    { status: "approved", label: "Approve anyway", kind: "success" },
+    { status: "rejected", label: "Reject", kind: "danger" },
+  ],
+  approved: [
+    { status: "sent", label: "Mark as sent", kind: "" },
+    { status: "rejected", label: "Reject", kind: "danger" },
+  ],
+  rejected: [{ status: "approved", label: "Approve", kind: "secondary" }],
+  sent: [],
+};
+
+const STATUS_TEXT: Record<string, string> = {
+  pending: "Waiting to be researched",
+  crawling: "Reading the website",
+  extracting: "Reading the website",
+  enriching: "Finding contact details",
+  failed: "Couldn't be researched",
+};
+
+function factLabel(field: string): string {
+  return (field.split(":")[1] ?? field).replace(/_/g, " ");
+}
+
+function host(url: string) {
+  try {
+    const u = new URL(url);
+    return u.hostname.replace(/^www\./, "") + (u.pathname === "/" ? "" : u.pathname);
+  } catch {
+    return url;
+  }
+}
+
+function SourceLink({ url }: { url: string | null }) {
+  if (!url) return null;
+  return (
+    <a href={url} target="_blank" rel="noreferrer" title={url}>
+      {host(url)} <IconExternal size={11} />
+    </a>
+  );
+}
+
+export default async function CompanyPage({ params }: { params: Promise<{ id: string }> }) {
+  const id = Number((await params).id);
+  if (!Number.isInteger(id)) notFound();
+  const [company] = (await sql`SELECT * FROM companies WHERE id = ${id}`) as Company[];
+  if (!company) notFound();
+  const [people, contacts, sources, drafts] = (await Promise.all([
+    sql`SELECT id, full_name, role, decision_maker_score, is_primary, is_decision_maker, evidence
+          FROM people WHERE company_id = ${id} ORDER BY is_primary DESC, decision_maker_score DESC, id`,
+    sql`SELECT id, person_id, type, value, origin, verification_status, is_best, is_role_inbox, suppressed
+          FROM contacts WHERE company_id = ${id}
+         ORDER BY is_best DESC, type, verification_status = 'valid' DESC, id`,
+    sql`SELECT s.id, s.entity_type, s.entity_id, s.field, s.source_url, s.snippet FROM sources s
+         WHERE (s.entity_type = 'company' AND s.entity_id = ${id})
+            OR (s.entity_type = 'person' AND s.entity_id IN (SELECT id FROM people WHERE company_id = ${id}))
+            OR (s.entity_type = 'contact' AND s.entity_id IN (SELECT id FROM contacts WHERE company_id = ${id}))`,
+    sql`SELECT id, subject, body, signature, evidence_ids, status, review_notes, attempts, created_at
+          FROM drafts WHERE company_id = ${id} ORDER BY id DESC LIMIT 1`,
+  ])) as [Person[], Contact[], Source[], Draft[]];
+
+  const draft = drafts[0];
+  const primary = people.find((p) => p.is_primary);
+  const facts = sources.filter((s) => s.entity_type === "company" && s.field.startsWith("fact:"));
+  const sourceById = new Map(sources.map((s) => [Number(s.id), s]));
+  const nameOf = new Map(people.map((p) => [p.id, p.full_name]));
+  const sourcesFor = (type: string, eid: number) => sources.filter((s) => s.entity_type === type && s.entity_id === eid);
+  const shown = contacts.filter((c) => !(c.origin === "pattern" && c.verification_status === "invalid"));
+  const bestEmail = contacts.find((c) => c.type === "email" && c.is_best && !c.suppressed);
+  const bestPhone = contacts.find((c) => c.type === "phone" && c.is_best && !c.suppressed);
+  const name = company.name ?? company.domain;
+  const website = company.website ?? `https://${company.domain}`;
+
+  return (
+    <div className="page">
+      <Link href="/" className="crumb">
+        <IconArrowLeft size={14} /> All leads
+      </Link>
+      <div className="company-head">
+        <div className="company-logo">{name.slice(0, 1).toUpperCase()}</div>
+        <div style={{ minWidth: 0 }}>
+          <h1>{name}</h1>
+          <div className="meta">
+            <a href={website} target="_blank" rel="noreferrer">
+              <IconGlobe size={14} /> {company.domain}
+            </a>
+            {company.trade && (
+              <span>
+                <IconWrench size={14} /> {company.trade}
+              </span>
+            )}
+            {(company.county || company.state) && (
+              <span>
+                <IconMapPin size={14} /> {company.county ?? company.state}
+              </span>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {company.status !== "done" && (
+        <div className={`banner ${company.status === "failed" ? "bad" : "info"}`}>
+          {STATUS_TEXT[company.status] ?? company.status}
+          {company.error ? ` — ${company.error}` : ""}
+        </div>
+      )}
+
+      <div className="split">
+        <div className="stack">
+          <section className="card" id="draft">
+            <div className="card-head">
+              <div>
+                <h2>Email draft</h2>
+                <p>Written from what Foreman found. Foreman never sends anything; send it from your own email tool.</p>
+              </div>
+              {draft && (
+                <div className="right">
+                  <Badge tone={DRAFT_TONE[draft.status] ?? "gray"}>{DRAFT_LABEL[draft.status] ?? draft.status}</Badge>
+                </div>
+              )}
+            </div>
+            <div className="card-body">
+              {draft ? (
+                <>
+                  {draft.review_notes && draft.status === "needs_review" && (
+                    <div className="review-box">
+                      <strong>Check this before approving</strong>
+                      <ul>
+                        {draft.review_notes.split(/\r?\n/).map((n, i) => (
+                          <li key={i}>{n}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                  <div className="email-preview">
+                    <dl className="hdr">
+                      <dt>To</dt>
+                      <dd>
+                        {primary?.full_name ?? "–"}
+                        {bestEmail ? <span className="muted"> &lt;{bestEmail.value}&gt;</span> : null}
+                      </dd>
+                      <dt>Subject</dt>
+                      <dd style={{ fontWeight: 600 }}>{draft.subject}</dd>
+                    </dl>
+                    <pre>{fullBody(draft.body, draft.signature)}</pre>
+                  </div>
+                  <div className="draft-actions" style={{ marginTop: 14 }}>
+                    {(NEXT_ACTIONS[draft.status] ?? []).map((a) => (
+                      <form key={a.status} action={setDraftStatus}>
+                        <input type="hidden" name="draftId" value={draft.id} />
+                        <input type="hidden" name="status" value={a.status} />
+                        <button className={`btn ${a.kind}`} type="submit">
+                          {a.label}
+                        </button>
+                      </form>
+                    ))}
+                    <span className="muted" style={{ fontSize: 12.5, marginLeft: "auto" }}>
+                      Approved drafts are included in the CSV export.
+                    </span>
+                  </div>
+                  {draft.evidence_ids.length > 0 && (
+                    <>
+                      <div className="field-label" style={{ margin: "20px 0 10px" }}>
+                        Facts this email is based on
+                      </div>
+                      <ul className="evidence-list">
+                        {draft.evidence_ids.map((eid) => {
+                          const s = sourceById.get(Number(eid));
+                          return (
+                            <li key={eid}>
+                              {s ? (
+                                <blockquote className="quote">
+                                  “{s.snippet}” <SourceLink url={s.source_url} />
+                                </blockquote>
+                              ) : (
+                                <span className="muted">This fact is no longer stored.</span>
+                              )}
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </>
+                  )}
+                </>
+              ) : (
+                <p className="muted" style={{ margin: 0 }}>
+                  No draft yet. Foreman writes one when it&apos;s confident who runs the company and has a usable email
+                  for them.
+                </p>
+              )}
+            </div>
+          </section>
+
+          <section className="card">
+            <div className="card-head">
+              <div>
+                <h2>People</h2>
+                <p>Everyone named on the website or in public records, best match first.</p>
+              </div>
+            </div>
+            {people.length === 0 ? (
+              <div className="card-body muted">Nobody is named on this company&apos;s website.</div>
+            ) : (
+              <div className="table-wrap">
+                <table className="data">
+                  <thead>
+                    <tr>
+                      <th>Name</th>
+                      <th>Owner match</th>
+                      <th>Where it says so</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {people.map((p) => (
+                      <tr key={p.id}>
+                        <td className="top">
+                          <div style={{ fontWeight: 600 }}>
+                            {p.full_name}{" "}
+                            {p.is_primary && (
+                              <Badge tone="info">Main contact</Badge>
+                            )}
+                          </div>
+                          <div className="cell-sub">
+                            {p.role ?? "Role not stated"}
+                            {p.is_decision_maker === false ? " · not a current decision maker" : ""}
+                          </div>
+                        </td>
+                        <td className="top">
+                          <Match level={p.is_decision_maker === false ? "low" : matchLevel(p.decision_maker_score, true)} />
+                        </td>
+                        <td className="top">
+                          {p.evidence && <blockquote className="quote">“{p.evidence}”</blockquote>}
+                          <div className="cell-sub" style={{ display: "flex", flexDirection: "column", gap: 2, marginTop: 4 }}>
+                            {sourcesFor("person", p.id).map((s, i) => (
+                              <SourceLink key={i} url={s.source_url} />
+                            ))}
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+
+          <section className="card">
+            <div className="card-head">
+              <div>
+                <h2>All contact details</h2>
+                <p>Every email and phone number found. Suppress one to never show or export it again.</p>
+              </div>
+            </div>
+            <div className="table-wrap">
+              <table className="data">
+                <thead>
+                  <tr>
+                    <th>Contact</th>
+                    <th>Belongs to</th>
+                    <th>Status</th>
+                    <th>Found</th>
+                    <th />
+                  </tr>
+                </thead>
+                <tbody>
+                  {shown.length === 0 && (
+                    <tr>
+                      <td colSpan={5} className="muted">
+                        No contact details found.
+                      </td>
+                    </tr>
+                  )}
+                  {shown.map((c) => (
+                    <tr key={c.id} style={c.suppressed ? { opacity: 0.55 } : undefined}>
+                      <td>
+                        <span className={c.type === "email" ? "mono" : ""}>{c.value}</span>{" "}
+                        {c.is_best && !c.suppressed && <Badge tone="info">Best</Badge>}
+                      </td>
+                      <td>
+                        {c.person_id ? nameOf.get(c.person_id) : c.is_role_inbox ? "Shared inbox" : "Company"}
+                      </td>
+                      <td>
+                        {c.suppressed ? (
+                          <Badge tone="bad">Suppressed</Badge>
+                        ) : c.type === "email" ? (
+                          <EmailBadge status={c.verification_status} />
+                        ) : (
+                          <span className="faint">–</span>
+                        )}
+                      </td>
+                      <td className="cell-sub">
+                        {ORIGIN_LABEL[c.origin] ?? c.origin}
+                        {sourcesFor("contact", c.id)
+                          .filter((s) => s.source_url)
+                          .slice(0, 1)
+                          .map((s, i) => (
+                            <div key={i}>
+                              <SourceLink url={s.source_url} />
+                            </div>
+                          ))}
+                      </td>
+                      <td style={{ textAlign: "right" }}>
+                        {!c.suppressed && (
+                          <form action={suppressContact}>
+                            <input type="hidden" name="contactId" value={c.id} />
+                            <button className="linkbtn" type="submit" title="Opt-out: never show or export again">
+                              Suppress
+                            </button>
+                          </form>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </div>
+
+        <aside className="stack">
+          <section className="card card-pad">
+            <div className="field-label" style={{ marginBottom: 14 }}>
+              Who to contact
+            </div>
+            {primary ? (
+              <div className="person-card">
+                <span className="avatar">
+                  {primary.full_name
+                    .split(/\s+/)
+                    .map((w) => w[0])
+                    .slice(0, 2)
+                    .join("")}
+                </span>
+                <div>
+                  <div className="name">{primary.full_name}</div>
+                  <div className="muted">{primary.role ?? "Role not stated"}</div>
+                </div>
+              </div>
+            ) : (
+              <p className="muted" style={{ marginTop: 0 }}>
+                The website doesn&apos;t say who runs the company. Use the company email or phone below.
+              </p>
+            )}
+            <dl className="kv">
+              <dt>Owner match</dt>
+              <dd>
+                <Match level={matchLevel(primary?.decision_maker_score ?? null, !!primary)} />
+              </dd>
+              <dt>
+                <IconMail size={13} /> Email
+              </dt>
+              <dd>
+                {bestEmail ? (
+                  <>
+                    <a className="mono" href={`mailto:${bestEmail.value}`}>
+                      {bestEmail.value}
+                    </a>
+                    <div style={{ marginTop: 4 }}>
+                      <EmailBadge status={bestEmail.verification_status} />
+                    </div>
+                  </>
+                ) : (
+                  <span className="faint">None found</span>
+                )}
+              </dd>
+              <dt>
+                <IconPhone size={13} /> Phone
+              </dt>
+              <dd>{bestPhone ? <a href={`tel:${bestPhone.value}`}>{bestPhone.value}</a> : <span className="faint">None found</span>}</dd>
+              <dt>
+                <IconGlobe size={13} /> Website
+              </dt>
+              <dd>
+                <a href={website} target="_blank" rel="noreferrer">
+                  {company.domain}
+                </a>
+              </dd>
+            </dl>
+            {primary?.evidence && (
+              <>
+                <div className="field-label" style={{ margin: "18px 0 8px" }}>
+                  Why Foreman thinks so
+                </div>
+                <blockquote className="quote">“{primary.evidence}”</blockquote>
+              </>
+            )}
+          </section>
+
+          <section className="card card-pad">
+            <div className="field-label" style={{ marginBottom: 12 }}>
+              About the company
+            </div>
+            {facts.length ? (
+              <ul className="evidence-list">
+                {facts.slice(0, 12).map((f) => (
+                  <li key={f.id}>
+                    <span className="fact-kind">{factLabel(f.field)}</span>
+                    <blockquote className="quote" style={{ marginTop: 4 }}>
+                      “{f.snippet}” <SourceLink url={f.source_url} />
+                    </blockquote>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="muted" style={{ margin: 0 }}>
+                Nothing stored yet.
+              </p>
+            )}
+          </section>
+        </aside>
+      </div>
+    </div>
+  );
+}

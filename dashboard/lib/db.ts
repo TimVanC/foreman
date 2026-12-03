@@ -1,16 +1,23 @@
 import "server-only";
 import { neon } from "@neondatabase/serverless";
 
-// The dashboard's own limited Postgres role: read everything, add companies, flag suppression.
+// The dashboard's own limited Postgres role: read everything, add companies and searches,
+// flag suppression, change draft status.
 export const sql = neon(process.env.DATABASE_URL ?? "");
+
+export const VIEWS = ["all", "ready", "drafts", "no_owner"] as const;
+export type View = (typeof VIEWS)[number];
+export const PAGE_SIZE = 50;
 
 export type Filters = {
   q: string;
+  trade: string;
+  county: string;
+  view: View;
+  page: number;
   minConfidence: number;
   verifiedOnly: boolean;
   ownerOnly: boolean;
-  trade: string;
-  county: string;
 };
 
 export function parseFilters(sp: Record<string, string | string[] | undefined>): Filters {
@@ -19,24 +26,32 @@ export function parseFilters(sp: Record<string, string | string[] | undefined>):
     return (Array.isArray(v) ? v[0] : v) ?? "";
   };
   const min = Number.parseFloat(one("min"));
+  const page = Number.parseInt(one("page"), 10);
+  const view = one("view") as View;
   return {
     q: one("q").trim(),
+    trade: one("trade"),
+    county: one("county"),
+    view: VIEWS.includes(view) ? view : "all",
+    page: Number.isFinite(page) && page > 0 ? page : 1,
     minConfidence: Number.isFinite(min) ? Math.min(1, Math.max(0, min)) : 0,
     verifiedOnly: one("verified") === "1",
     ownerOnly: one("owner") === "1",
-    trade: one("trade"),
-    county: one("county"),
   };
 }
 
-export function filterQuery(f: Filters): string {
+/** Query string for these filters, with overrides (page resets unless given). */
+export function filterQuery(f: Filters, over: Partial<Filters> = {}): string {
+  const g = { ...f, page: 1, ...over };
   const p = new URLSearchParams();
-  if (f.q) p.set("q", f.q);
-  if (f.minConfidence) p.set("min", String(f.minConfidence));
-  if (f.verifiedOnly) p.set("verified", "1");
-  if (f.ownerOnly) p.set("owner", "1");
-  if (f.trade) p.set("trade", f.trade);
-  if (f.county) p.set("county", f.county);
+  if (g.view !== "all") p.set("view", g.view);
+  if (g.q) p.set("q", g.q);
+  if (g.trade) p.set("trade", g.trade);
+  if (g.county) p.set("county", g.county);
+  if (g.minConfidence) p.set("min", String(g.minConfidence));
+  if (g.verifiedOnly) p.set("verified", "1");
+  if (g.ownerOnly) p.set("owner", "1");
+  if (g.page > 1) p.set("page", String(g.page));
   return p.toString();
 }
 
@@ -46,6 +61,7 @@ export type Lead = {
   domain: string;
   trade: string | null;
   county: string | null;
+  state: string | null;
   owner_name: string | null;
   role: string | null;
   confidence: number | null;
@@ -54,6 +70,7 @@ export type Lead = {
   email_id: number | null;
   email_status: string | null;
   email_origin: string | null;
+  email_is_owner: boolean | null;
   phone: string | null;
   source_urls: string[] | null;
   draft_id: number | null;
@@ -65,13 +82,14 @@ export type Lead = {
 };
 
 // Same rules as the Python export: done companies, primary person, best non-suppressed contacts.
-export async function leads(f: Filters): Promise<Lead[]> {
+export async function allLeads(f: Filters): Promise<Lead[]> {
   const like = f.q ? `%${f.q}%` : null;
   const rows = (await sql`
-    SELECT c.id, c.name, c.domain, c.trade, c.county,
+    SELECT c.id, c.name, c.domain, c.trade, c.county, c.state,
            p.full_name AS owner_name, p.role, p.decision_maker_score AS confidence, p.evidence,
            e.value AS email, e.id AS email_id, e.verification_status AS email_status,
-           e.origin AS email_origin, ph.value AS phone,
+           e.origin AS email_origin, (e.person_id IS NOT NULL AND e.person_id = p.id) AS email_is_owner,
+           ph.value AS phone,
            (SELECT array_agg(DISTINCT s.source_url ORDER BY s.source_url)
               FROM sources s
              WHERE s.source_url IS NOT NULL AND (
@@ -88,7 +106,7 @@ export async function leads(f: Filters): Promise<Lead[]> {
             OR p.full_name ILIKE ${like})
        AND (${f.trade || null}::text IS NULL OR c.trade = ${f.trade || null})
        AND (${f.county || null}::text IS NULL OR c.county = ${f.county || null})
-     ORDER BY p.decision_maker_score DESC NULLS LAST, c.name
+     ORDER BY (p.id IS NULL), p.decision_maker_score DESC NULLS LAST, c.name
   `) as Lead[];
   return rows.filter(
     (r) =>
@@ -98,34 +116,78 @@ export async function leads(f: Filters): Promise<Lead[]> {
   );
 }
 
+export function inView(r: Lead, view: View): boolean {
+  switch (view) {
+    case "ready":
+      return !!r.owner_name && !!r.email && r.email_status === "valid";
+    case "drafts":
+      return r.draft_status === "draft" || r.draft_status === "needs_review";
+    case "no_owner":
+      return !r.owner_name;
+    default:
+      return true;
+  }
+}
+
+/** Leads for the CSV export: every lead matching the filters and tab, not just one page. */
+export async function leads(f: Filters): Promise<Lead[]> {
+  return (await allLeads(f)).filter((r) => inView(r, f.view));
+}
+
 /** Drafts Joe can use; needs_review and rejected stay out of exports. */
 export const EXPORTABLE_DRAFT = new Set(["draft", "approved"]);
 
 export const DRAFT_LABEL: Record<string, string> = {
-  draft: "Ready for review",
-  needs_review: "Needs review",
+  draft: "Ready to review",
+  needs_review: "Check first",
   approved: "Approved",
   rejected: "Rejected",
   sent: "Sent",
 };
-
-/** The draft's CSS pill class, reusing the email-status colours. */
-export const DRAFT_PILL: Record<string, string> = {
-  draft: "unknown",
-  needs_review: "risky",
-  approved: "valid",
-  rejected: "invalid",
-  sent: "valid",
+export const DRAFT_TONE: Record<string, string> = {
+  draft: "info",
+  needs_review: "warn",
+  approved: "ok",
+  rejected: "gray",
+  sent: "ok",
 };
 
 export function fullBody(body: string, signature: string | null): string {
   return `${body.trimEnd()}\n${signature ?? ""}`.trim();
 }
 
-export const STATUS_LABEL: Record<string, string> = {
-  valid: "Verified",
-  unverifiable: "Catch-all",
-  risky: "Risky",
-  unknown: "Unchecked",
-  invalid: "Invalid",
+/** Email verification, in plain words. */
+export const EMAIL_STATUS: Record<string, { label: string; tone: string; help: string }> = {
+  valid: { label: "Verified", tone: "ok", help: "The mail server confirmed this inbox exists." },
+  unverifiable: {
+    label: "Can't confirm",
+    tone: "warn",
+    help: "The company's mail server accepts every address, so no inbox can be confirmed. Often still correct.",
+  },
+  risky: { label: "Risky", tone: "warn", help: "The check was inconclusive. It may bounce." },
+  unknown: { label: "Not checked", tone: "gray", help: "Not checked yet." },
+  invalid: { label: "Invalid", tone: "bad", help: "The mail server rejected this address." },
+};
+
+/** Where an email or phone came from, in plain words. */
+export const ORIGIN_LABEL: Record<string, string> = {
+  scraped: "On their website",
+  records: "Public records",
+  hunter: "Hunter.io",
+  pattern: "Guessed from name",
+  places: "Google listing",
+};
+
+export type MatchLevel = "high" | "medium" | "low" | "none";
+export function matchLevel(score: number | null, hasOwner: boolean): MatchLevel {
+  if (!hasOwner || score == null) return "none";
+  if (score >= 0.85) return "high";
+  if (score >= 0.6) return "medium";
+  return "low";
+}
+export const MATCH_LABEL: Record<MatchLevel, string> = {
+  high: "Strong",
+  medium: "Likely",
+  low: "Weak",
+  none: "No owner",
 };

@@ -48,15 +48,28 @@ the server accepts everything, so it can't be confirmed), `risky`, `unknown`, `i
 
 ## Dashboard (Vercel)
 
-`dashboard/` is a Next.js app for Tim and Joe: the leads table with filters, evidence and
-suppress, a page per company with every person, contact and source, CSV export, and an
-"Add companies" form that queues domains for the worker. It reads the same Neon database
-through a limited role (`foreman_dashboard`: read, add companies, flag suppression).
+`dashboard/` is a Next.js app for Tim and Joe:
+
+- **Leads**: tabs for all leads, ready to contact (owner plus verified email), drafts to
+  review and no owner found; search, trade and area filters; CSV export of the current view.
+- **Find leads**: pick a trade (or type another), a state and one or more counties. The
+  dashboard saves a search; the worker runs it through Google Places, queues every company
+  it finds, and researches them. Pasting specific websites is optional. Progress per search
+  is shown on the same page.
+- **Company page**: who to contact, the email draft with approve/reject/mark sent, the facts
+  it used, every person and contact with sources, and suppress.
+
+It reads the same Neon database through a limited role (`foreman_dashboard`: read, add
+companies and searches, flag suppression, change draft status).
 
 - Live: https://foreman-swart-ten.vercel.app (Vercel project `foreman`, team Tim's projects)
-- Login: HTTP Basic auth. Users and passwords are the `DASHBOARD_USERS` variable
-  (`tim:...,joe:...`), set in Vercel and in your local `.env`.
-- The dashboard never crawls; companies added there wait for `foreman run` on the worker.
+- Sign-in page. Accounts are the `DASHBOARD_USERS` variable (`tim:...,joe:...`); sessions are
+  signed with `SESSION_SECRET` (32+ random characters). Both are set in Vercel and in
+  `dashboard/.env.local`. You stay signed in until you sign out; removing a user from
+  `DASHBOARD_USERS` or changing `SESSION_SECRET` signs people out.
+- County lists come from the Census Bureau (`dashboard/lib/counties.json`, rebuilt with
+  `python scripts/build_counties.py`).
+- The dashboard never crawls; searches and companies added there wait for the worker.
 - Deploy: the Vercel project is not connected to Git yet, so deploy from the CLI:
 
 ```powershell
@@ -66,13 +79,14 @@ npx vercel deploy --prod --scope tims-projects-6e08583a
 
 ## Worker on Railway
 
-The worker runs on Railway (project `foreman`, service `worker`) as a cron job every 15
-minutes: `foreman run --no-export` processes whatever is queued (including companies added
-in the dashboard), then exits. Built from the repo's `Dockerfile`; the HTML cache lives on a
+The worker runs on Railway (project `foreman`, service `worker`) as a cron job every 5
+minutes: `foreman run --no-export` runs any searches saved in the dashboard, researches
+whatever is queued, then exits. Built from the repo's `Dockerfile`; the HTML cache lives on a
 Railway volume at `/data`. Variables: `DATABASE_URL` and the four API keys.
 
-- Railway's automatic deploy on push is not firing for this service yet. After pushing
-  worker changes, trigger a build from the Railway dashboard (Deploy latest commit).
+- Railway only rebuilds when a pushed file matches the service's watch paths (`src`,
+  `migrations`, `prompts`, `config`, `pyproject.toml`, `Dockerfile`). If a push doesn't
+  start a build, trigger one from the Railway dashboard (Deploy latest commit).
 - Companies crawled on Railway have their HTML there, not on your laptop, so
   `rerun --stage extract` for them refuses locally; use `--stage crawl` or run it on Railway.
 

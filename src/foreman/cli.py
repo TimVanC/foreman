@@ -17,6 +17,7 @@ from foreman.config import ROOT, get_settings
 from foreman.context import Context
 from foreman.stages import export as export_stage
 from foreman.stages import input as input_stage
+from foreman.stages import search as search_stage
 from foreman.worker import STAGE_NAMES, drain_queue, rerun
 
 app = typer.Typer(add_completion=False, help="Find owner-level contacts for trade companies.")
@@ -74,6 +75,9 @@ def run(
         if companies:
             s = input_stage.ingest(conn, companies)
             console.print(f"input: {s.inserted} new, {s.merged} already known, {s.skipped} skipped")
+    searches = search_stage.run_queued()  # lead searches started from the dashboard
+    if searches:
+        console.print(f"searches: {searches} run")
     stats = drain_queue(workers=workers, limit=limit)
     console.print(f"enriched: {stats.done} done, {stats.failed} failed")
     for err in stats.errors[:20]:
