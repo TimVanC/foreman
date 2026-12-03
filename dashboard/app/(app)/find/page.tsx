@@ -82,7 +82,7 @@ export default async function FindPage({
         <div>
           <h1>Find leads</h1>
           <p>
-            Pick a trade and the counties to cover. Foreman finds every matching company on Google, then works out who
+            Pick the trades and counties to cover. Foreman finds every matching company on Google, then works out who
             runs each one and how to reach them. No list of websites needed.
           </p>
         </div>
@@ -92,8 +92,9 @@ export default async function FindPage({
         <div className="banner ok">
           <IconCheck />
           <span className="grow">
-            Search started. Foreman picks it up within 5 minutes; progress shows below and leads appear on the Leads
-            page as each company finishes.
+            {sp.started !== "1" ? `${sp.started} searches started, one per trade.` : "Search started."} Foreman picks
+            {sp.started !== "1" ? " them" : " it"} up within 5 minutes; progress shows below and leads appear on the
+            Leads page as each company finishes.
           </span>
         </div>
       )}
@@ -108,7 +109,7 @@ export default async function FindPage({
       )}
       {sp.error && (
         <div className="banner bad">
-          {sp.error === "counties" ? "Pick at least one county." : "Choose a trade and a state."}
+          {sp.error === "counties" ? "Pick at least one county." : "Choose at least one trade and a state."}
         </div>
       )}
 
@@ -161,7 +162,7 @@ export default async function FindPage({
           </div>
         ) : (
           <div className="table-wrap">
-            <table className="data">
+            <table className="data stack">
               <thead>
                 <tr>
                   <th>Search</th>
@@ -178,12 +179,10 @@ export default async function FindPage({
                       <div className="cell-title">Earlier batch</div>
                       <div className="cell-sub">Added before searches were tracked</div>
                     </td>
-                    <td>
+                    <td data-label="Status">
                       <Badge tone="info">Researching</Badge>
                     </td>
-                    <td className="muted">–</td>
-                    <td>{other.working} still in progress</td>
-                    <td className="muted">–</td>
+                    <td data-label="Research progress">{other.working} still in progress</td>
                   </tr>
                 )}
                 {searches.map((s) => {
@@ -197,11 +196,11 @@ export default async function FindPage({
                         </Link>
                         <div className="cell-sub">{where(s)}</div>
                       </td>
-                      <td>
+                      <td data-label="Status">
                         <SearchStatus s={s} />
                         {s.error && <div className="cell-sub" style={{ color: "var(--bad)" }}>{s.error}</div>}
                       </td>
-                      <td>
+                      <td data-label="Companies found">
                         {s.status === "queued" ? (
                           <span className="muted">–</span>
                         ) : (
@@ -213,7 +212,7 @@ export default async function FindPage({
                           </>
                         )}
                       </td>
-                      <td style={{ minWidth: 200 }}>
+                      <td data-label="Research progress" style={{ minWidth: 200 }}>
                         {total ? (
                           <>
                             <div className="progress">
@@ -228,7 +227,7 @@ export default async function FindPage({
                           <span className="muted">{s.status === "done" ? "Nothing new to research" : "–"}</span>
                         )}
                       </td>
-                      <td className="nowrap">
+                      <td className="nowrap" data-label="Started">
                         <div>{ago(s.created_at)}</div>
                         {s.created_by && <div className="cell-sub" style={{ textTransform: "capitalize" }}>by {s.created_by}</div>}
                       </td>

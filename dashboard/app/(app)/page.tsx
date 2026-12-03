@@ -6,6 +6,8 @@ import {
   IconDownload,
   IconInfo,
   IconLoader,
+  IconMail,
+  IconPhone,
   IconPlus,
 } from "@/components/icons";
 import { LeadFilters } from "@/components/lead-filters";
@@ -170,7 +172,58 @@ export default async function LeadsPage({
             )}
           </div>
         ) : (
-          <div className="table-wrap">
+          <>
+          <div className="lead-cards">
+            {shown.map((r) => (
+              <Link key={r.id} href={`/company/${r.id}`} className="lead-card">
+                <div className="top">
+                  <div className="cell-title">
+                    {r.name ?? r.domain}
+                    <div className="cell-sub" style={{ fontWeight: 400 }}>
+                      {[r.trade, shortArea(r.county)].filter(Boolean).join(" · ") || r.domain}
+                    </div>
+                  </div>
+                  <span className="faint">
+                    <IconChevronRight />
+                  </span>
+                </div>
+                <div className="who">
+                  {r.owner_name ? (
+                    <>
+                      <strong>{r.owner_name}</strong>
+                      <span className="muted">{r.role ?? "Role not stated"}</span>
+                    </>
+                  ) : (
+                    <span className="faint">Owner not named on website</span>
+                  )}
+                </div>
+                {(r.email || r.phone) && (
+                  <div className="reach">
+                    {r.email && (
+                      <div className="line">
+                        <IconMail size={14} />
+                        <span className="mono">{r.email}</span>
+                      </div>
+                    )}
+                    {r.phone && (
+                      <div className="line">
+                        <IconPhone size={14} />
+                        {r.phone}
+                      </div>
+                    )}
+                  </div>
+                )}
+                <div className="tags">
+                  <Match level={matchLevel(r.confidence, !!r.owner_name)} />
+                  {r.email && <EmailBadge status={r.email_status} />}
+                  {r.draft_status && (
+                    <Badge tone={DRAFT_TONE[r.draft_status] ?? "gray"}>Draft: {DRAFT_LABEL[r.draft_status]}</Badge>
+                  )}
+                </div>
+              </Link>
+            ))}
+          </div>
+          <div className="table-wrap leads-table">
             <table className="data">
               <thead>
                 <tr>
@@ -240,6 +293,7 @@ export default async function LeadsPage({
               </tbody>
             </table>
           </div>
+          </>
         )}
         {rows.length > 0 && (
           <div className="pager">

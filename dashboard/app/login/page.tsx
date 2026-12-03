@@ -41,6 +41,15 @@ export default async function LoginPage({
       </aside>
       <main className="auth-main">
         <div className="auth-form">
+          <div className="brand auth-mobile-brand">
+            <span className="brand-mark">
+              <IconLogo size={18} />
+            </span>
+            <div>
+              Foreman
+              <small>by VanHaus</small>
+            </div>
+          </div>
           <h1>Sign in</h1>
           <p>Welcome back. Sign in to see your leads.</p>
           <LoginForm next={next} />

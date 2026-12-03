@@ -17,5 +17,3 @@ export const TRADES: { label: string; query: string }[] = [
   { label: "Fencing", query: "fence contractors" },
   { label: "Paving", query: "paving contractors" },
 ];
-
-export const OTHER = "__other__";

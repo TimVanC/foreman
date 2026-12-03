@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { IconMail, IconSearch, IconUsers } from "./icons";
 
+/** Sidebar on desktop; a bottom tab bar on phones (styled in globals.css). */
 export function Nav({ drafts, working }: { drafts: number; working: number }) {
   const path = usePathname();
   const view = useSearchParams().get("view");
@@ -12,15 +13,31 @@ export function Nav({ drafts, working }: { drafts: number; working: number }) {
     <nav className="nav">
       <div className="nav-label">Workspace</div>
       <Link href="/" className={leads ? "active" : ""}>
-        <IconUsers /> Leads
+        <span className="nav-icon">
+          <IconUsers />
+        </span>
+        <span className="long">Leads</span>
+        <span className="short">Leads</span>
       </Link>
       <Link href="/?view=drafts" className={path === "/" && view === "drafts" ? "active" : ""}>
-        <IconMail /> Drafts to review
-        {drafts > 0 && <span className="count">{drafts}</span>}
+        <span className="nav-icon">
+          <IconMail />
+          {drafts > 0 && <span className="count">{drafts}</span>}
+        </span>
+        <span className="long">Drafts to review</span>
+        <span className="short">Drafts</span>
       </Link>
       <Link href="/find" className={path.startsWith("/find") ? "active" : ""}>
-        <IconSearch /> Find leads
-        {working > 0 && <span className="count" title="Companies being researched">{working}</span>}
+        <span className="nav-icon">
+          <IconSearch />
+          {working > 0 && (
+            <span className="count" title="Companies being researched">
+              {working}
+            </span>
+          )}
+        </span>
+        <span className="long">Find leads</span>
+        <span className="short">Find</span>
       </Link>
     </nav>
   );

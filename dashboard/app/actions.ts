@@ -5,7 +5,7 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { STATES } from "@/lib/counties";
 import { sql } from "@/lib/db";
-import { OTHER, TRADES } from "@/lib/trades";
+import { TRADES } from "@/lib/trades";
 
 /** Opt-out / removal request: the contact is never shown or exported again. */
 export async function suppressContact(formData: FormData) {
@@ -28,18 +28,26 @@ function domainOf(raw: string): string | null {
   }
 }
 
-/** "Find leads": search an area (the worker asks Google Places) or queue given websites. */
+/** "Find leads": search an area for one or more trades (the worker asks Google Places, one
+ * search per trade), or queue given websites. */
 export async function startSearch(formData: FormData) {
-  const tradeChoice = String(formData.get("trade") ?? "");
-  const other = String(formData.get("otherTrade") ?? "").trim().slice(0, 60);
-  const known = TRADES.find((t) => t.label === tradeChoice);
-  const trade = tradeChoice === OTHER ? other : known?.label;
-  const query = tradeChoice === OTHER ? other : known?.query;
+  const picked: { label: string; query: string }[] = [];
+  for (const label of formData.getAll("trades").map(String)) {
+    const t = TRADES.find((x) => x.label === label);
+    if (t && !picked.some((p) => p.label === t.label)) picked.push(t);
+  }
+  for (const raw of String(formData.get("otherTrade") ?? "").split(",")) {
+    const label = raw.trim().slice(0, 60);
+    if (label.length > 1 && !picked.some((p) => p.label.toLowerCase() === label.toLowerCase())) {
+      picked.push({ label, query: label });
+    }
+  }
   const state = STATES.find((s) => s.code === String(formData.get("state") ?? ""));
-  if (!trade || !query || trade.length < 2 || !state) redirect("/find?error=form");
+  if (picked.length === 0 || !state) redirect("/find?error=form");
   const user = (await headers()).get("x-foreman-user");
 
   if (String(formData.get("mode")) === "sites") {
+    const trade = picked[0].label;
     const seen = new Set<string>();
     let added = 0;
     let dupes = 0;
@@ -61,11 +69,13 @@ export async function startSearch(formData: FormData) {
 
   const counties = formData.getAll("counties").map(String).filter((c) => state.counties.includes(c));
   if (counties.length === 0) redirect("/find?error=counties");
-  await sql`
-    INSERT INTO searches (trade, query, state, counties, created_by)
-    VALUES (${trade}, ${query}, ${state.code}, ${counties}, ${user})`;
+  for (const t of picked) {
+    await sql`
+      INSERT INTO searches (trade, query, state, counties, created_by)
+      VALUES (${t.label}, ${t.query}, ${state.code}, ${counties}, ${user})`;
+  }
   revalidatePath("/", "layout");
-  redirect("/find?started=1");
+  redirect(`/find?started=${picked.length}`);
 }
 
 const DRAFT_TRANSITIONS: Record<string, string[]> = {

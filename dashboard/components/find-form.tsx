@@ -2,8 +2,8 @@
 
 import { useMemo, useState } from "react";
 import type { StateCounties } from "@/lib/counties";
-import { OTHER, TRADES } from "@/lib/trades";
-import { IconInfo, IconSearch, IconX } from "./icons";
+import { TRADES } from "@/lib/trades";
+import { IconCheck, IconInfo, IconPlus, IconSearch, IconX } from "./icons";
 
 const PER_COUNTY = 60; // Google Places returns at most 60 businesses per search
 const COST_PER_COMPANY = 0.04;
@@ -17,7 +17,8 @@ export function FindForm({
   action: (formData: FormData) => void;
   defaultState?: string;
 }) {
-  const [trade, setTrade] = useState(TRADES[0].label);
+  const [trades, setTrades] = useState<string[]>([]);
+  const [otherOn, setOtherOn] = useState(false);
   const [otherTrade, setOtherTrade] = useState("");
   const [stateCode, setStateCode] = useState(defaultState);
   const [picked, setPicked] = useState<string[]>([]);
@@ -34,9 +35,17 @@ export function FindForm({
   );
   const siteCount = sites.split(/[\s,]+/).filter((s) => s.includes(".")).length;
 
-  const tradeOk = trade !== OTHER || otherTrade.trim().length > 1;
-  const canSubmit = tradeOk && (mode === "area" ? picked.length > 0 : siteCount > 0) && !submitting;
-  const maxCompanies = mode === "area" ? picked.length * PER_COUNTY : siteCount;
+  const others = otherOn
+    ? [...new Set(otherTrade.split(",").map((t) => t.trim()).filter((t) => t.length > 1))]
+    : [];
+  const tradeCount = trades.length + others.length;
+  const tradeNames = [...trades, ...others];
+  const canSubmit = tradeCount > 0 && (mode === "area" ? picked.length > 0 : siteCount > 0) && !submitting;
+  const maxCompanies = mode === "area" ? tradeCount * picked.length * PER_COUNTY : siteCount;
+
+  function toggleTrade(t: string) {
+    setTrades((p) => (p.includes(t) ? p.filter((x) => x !== t) : [...p, t]));
+  }
 
   function toggle(c: string) {
     setPicked((p) => (p.includes(c) ? p.filter((x) => x !== c) : [...p, c]));
@@ -53,55 +62,55 @@ export function FindForm({
       <div className="card-head">
         <div>
           <h2>New search</h2>
-          <p>Choose a trade and where to look. Foreman finds the companies and researches each one.</p>
+          <p>Choose the trades and where to look. Foreman finds the companies and researches each one.</p>
         </div>
       </div>
       <div className="card-body form-stack">
-        <div className="row2">
-          <div className="field">
-            <label htmlFor="trade">Trade</label>
-            <select id="trade" name="trade" className="select" value={trade} onChange={(e) => setTrade(e.target.value)}>
-              {TRADES.map((t) => (
-                <option key={t.label} value={t.label}>
+        <div className="field">
+          <span className="field-label">
+            Trades <span className="optional">· pick one or more</span>
+          </span>
+          <div className="pill-grid" role="group" aria-label="Trades">
+            {TRADES.map((t) => {
+              const on = trades.includes(t.label);
+              return (
+                <button key={t.label} type="button" className={`pill-toggle${on ? " on" : ""}`} aria-pressed={on}
+                  onClick={() => toggleTrade(t.label)}>
+                  {on && <IconCheck size={13} />}
                   {t.label}
-                </option>
-              ))}
-              <option value={OTHER}>Other…</option>
-            </select>
+                </button>
+              );
+            })}
+            <button type="button" className={`pill-toggle${otherOn ? " on" : ""}`} aria-pressed={otherOn}
+              onClick={() => setOtherOn((v) => !v)}>
+              {otherOn ? <IconCheck size={13} /> : <IconPlus size={13} />}
+              Other
+            </button>
           </div>
-          {trade === OTHER ? (
-            <div className="field">
-              <label htmlFor="otherTrade">Which trade?</label>
-              <input id="otherTrade" name="otherTrade" className="input" placeholder="e.g. Chimney sweeps"
-                value={otherTrade} onChange={(e) => setOtherTrade(e.target.value)} maxLength={60} autoFocus required />
-            </div>
-          ) : (
-            <div className="field">
-              <label htmlFor="state">State</label>
-              <select id="state" name="state" className="select" value={stateCode}
-                onChange={(e) => { setStateCode(e.target.value); setPicked([]); setFilter(""); }}>
-                {states.map((s) => (
-                  <option key={s.code} value={s.code}>
-                    {s.name}
-                  </option>
-                ))}
-              </select>
-            </div>
+          {trades.map((t) => (
+            <input key={t} type="hidden" name="trades" value={t} />
+          ))}
+          {otherOn && (
+            <>
+              <input id="otherTrade" name="otherTrade" className="input" placeholder="e.g. Chimney sweeps, Gutter cleaning"
+                value={otherTrade} onChange={(e) => setOtherTrade(e.target.value)} maxLength={200} autoFocus
+                aria-label="Other trades" />
+              <span className="hint">Type any trade. Separate several with commas.</span>
+            </>
           )}
         </div>
-        {trade === OTHER && (
-          <div className="field">
-            <label htmlFor="state">State</label>
-            <select id="state" name="state" className="select" value={stateCode}
-              onChange={(e) => { setStateCode(e.target.value); setPicked([]); setFilter(""); }}>
-              {states.map((s) => (
-                <option key={s.code} value={s.code}>
-                  {s.name}
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
+
+        <div className="field">
+          <label htmlFor="state">State</label>
+          <select id="state" name="state" className="select" value={stateCode}
+            onChange={(e) => { setStateCode(e.target.value); setPicked([]); setFilter(""); }}>
+            {states.map((s) => (
+              <option key={s.code} value={s.code}>
+                {s.name}
+              </option>
+            ))}
+          </select>
+        </div>
 
         <div className="field">
           <span className="field-label">What should Foreman research?</span>
@@ -177,21 +186,28 @@ export function FindForm({
           <IconInfo />
           <div>
             {mode === "area" ? (
-              picked.length ? (
+              tradeCount === 0 ? (
+                <>Pick at least one trade.</>
+              ) : picked.length ? (
                 <>
-                  Up to <strong>{maxCompanies.toLocaleString()}</strong> companies ({picked.length}{" "}
-                  {picked.length === 1 ? "county" : "counties"} × up to {PER_COUNTY} each). Research costs about $
-                  {COST_PER_COMPANY.toFixed(2)} per company, so at most about{" "}
-                  <strong>${(maxCompanies * COST_PER_COMPANY).toFixed(0)}</strong>. Companies already in Foreman
+                  Up to <strong>{maxCompanies.toLocaleString()}</strong> companies ({tradeCount}{" "}
+                  {tradeCount === 1 ? "trade" : "trades"} × {picked.length} {picked.length === 1 ? "county" : "counties"} ×
+                  up to {PER_COUNTY} each). Research costs about ${COST_PER_COMPANY.toFixed(2)} per company, so at most
+                  about <strong>${(maxCompanies * COST_PER_COMPANY).toFixed(0)}</strong>. Companies already in Foreman
                   aren&apos;t researched again.
                 </>
               ) : (
-                <>Pick at least one county. Foreman searches Google for {trade === OTHER ? otherTrade.trim() || "that trade" : trade} companies there.</>
+                <>
+                  Pick at least one county. Foreman searches Google for {tradeNames.join(", ")} companies there.
+                </>
               )
+            ) : tradeCount === 0 ? (
+              <>Pick the trade these companies are in.</>
             ) : siteCount ? (
               <>
                 <strong>{siteCount}</strong> {siteCount === 1 ? "website" : "websites"}, about $
                 {(siteCount * COST_PER_COMPANY).toFixed(2)} to research.
+                {tradeCount > 1 ? " They'll be filed under the first trade you picked." : ""}
               </>
             ) : (
               <>Paste at least one website.</>
@@ -199,7 +215,7 @@ export function FindForm({
           </div>
         </div>
 
-        <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
+        <div className="form-submit" style={{ display: "flex", gap: 10, alignItems: "center" }}>
           <button className="btn lg" type="submit" disabled={!canSubmit}>
             <IconSearch /> {submitting ? "Starting…" : mode === "area" ? "Start search" : "Research these websites"}
           </button>

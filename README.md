@@ -52,8 +52,8 @@ the server accepts everything, so it can't be confirmed), `risky`, `unknown`, `i
 
 - **Leads**: tabs for all leads, ready to contact (owner plus verified email), drafts to
   review and no owner found; search, trade and area filters; CSV export of the current view.
-- **Find leads**: pick a trade (or type another), a state and one or more counties. The
-  dashboard saves a search; the worker runs it through Google Places, queues every company
+- **Find leads**: pick one or more trades (or type others), a state and one or more counties. The
+  dashboard saves one search per trade; the worker runs each through Google Places, queues every company
   it finds, and researches them. Pasting specific websites is optional. Progress per search
   is shown on the same page.
 - **Company page**: who to contact, the email draft with approve/reject/mark sent, the facts

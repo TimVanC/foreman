@@ -269,7 +269,7 @@ export default async function CompanyPage({ params }: { params: Promise<{ id: st
               <div className="card-body muted">Nobody is named on this company&apos;s website.</div>
             ) : (
               <div className="table-wrap">
-                <table className="data">
+                <table className="data stack">
                   <thead>
                     <tr>
                       <th>Name</th>
@@ -292,10 +292,10 @@ export default async function CompanyPage({ params }: { params: Promise<{ id: st
                             {p.is_decision_maker === false ? " · not a current decision maker" : ""}
                           </div>
                         </td>
-                        <td className="top">
+                        <td className="top" data-label="Owner match">
                           <Match level={p.is_decision_maker === false ? "low" : matchLevel(p.decision_maker_score, true)} />
                         </td>
-                        <td className="top">
+                        <td className="top" data-label="Where it says so">
                           {p.evidence && <blockquote className="quote">“{p.evidence}”</blockquote>}
                           <div className="cell-sub" style={{ display: "flex", flexDirection: "column", gap: 2, marginTop: 4 }}>
                             {sourcesFor("person", p.id).map((s, i) => (
@@ -319,7 +319,7 @@ export default async function CompanyPage({ params }: { params: Promise<{ id: st
               </div>
             </div>
             <div className="table-wrap">
-              <table className="data">
+              <table className="data stack">
                 <thead>
                   <tr>
                     <th>Contact</th>
@@ -343,10 +343,10 @@ export default async function CompanyPage({ params }: { params: Promise<{ id: st
                         <span className={c.type === "email" ? "mono" : ""}>{c.value}</span>{" "}
                         {c.is_best && !c.suppressed && <Badge tone="info">Best</Badge>}
                       </td>
-                      <td>
+                      <td data-label="Belongs to">
                         {c.person_id ? nameOf.get(c.person_id) : c.is_role_inbox ? "Shared inbox" : "Company"}
                       </td>
-                      <td>
+                      <td data-label="Status">
                         {c.suppressed ? (
                           <Badge tone="bad">Suppressed</Badge>
                         ) : c.type === "email" ? (
@@ -355,7 +355,7 @@ export default async function CompanyPage({ params }: { params: Promise<{ id: st
                           <span className="faint">–</span>
                         )}
                       </td>
-                      <td className="cell-sub">
+                      <td className="cell-sub" data-label="Found">
                         {ORIGIN_LABEL[c.origin] ?? c.origin}
                         {sourcesFor("contact", c.id)
                           .filter((s) => s.source_url)
@@ -366,7 +366,7 @@ export default async function CompanyPage({ params }: { params: Promise<{ id: st
                             </div>
                           ))}
                       </td>
-                      <td style={{ textAlign: "right" }}>
+                      <td className="contact-actions">
                         {!c.suppressed && (
                           <form action={suppressContact}>
                             <input type="hidden" name="contactId" value={c.id} />
@@ -384,8 +384,8 @@ export default async function CompanyPage({ params }: { params: Promise<{ id: st
           </section>
         </div>
 
-        <aside className="stack">
-          <section className="card card-pad">
+        <aside className="stack company-aside">
+          <section className="card card-pad contact-card">
             <div className="field-label" style={{ marginBottom: 14 }}>
               Who to contact
             </div>
@@ -453,7 +453,7 @@ export default async function CompanyPage({ params }: { params: Promise<{ id: st
             )}
           </section>
 
-          <section className="card card-pad">
+          <section className="card card-pad facts-card">
             <div className="field-label" style={{ marginBottom: 12 }}>
               About the company
             </div>
