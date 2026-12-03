@@ -39,6 +39,11 @@ STAGES: list[tuple[str, str, Callable]] = [
 STAGE_NAMES = [s[0] for s in STAGES]
 
 
+class CacheMissing(RuntimeError):
+    """A re-run needs pages cached on another machine. Nothing was changed, so the company
+    keeps its status."""
+
+
 @dataclass
 class RunStats:
     done: int = 0
@@ -59,7 +64,7 @@ def run_stages(ctx: Context, company: dict, start: str = "crawl") -> None:
             "SELECT storage_key FROM pages WHERE company_id=%s AND storage_key IS NOT NULL",
             (company["id"],))]
         if keys and not any(storage.exists(k) for k in keys):
-            raise RuntimeError("cached HTML is not on this machine; rerun from --stage crawl")
+            raise CacheMissing("cached HTML is not on this machine; rerun from --stage crawl")
         repo.reset_derived(ctx.conn, company["id"])
         ctx.conn.commit()
     status = None
@@ -85,7 +90,8 @@ def process(ctx: Context, company: dict, stats: RunStats, start: str = "crawl") 
         detail = f"{type(exc).__name__}: {exc}"
         log.warning("%s failed: %s", company["domain"], detail)
         log.debug(traceback.format_exc())
-        db.set_status(ctx.conn, company["id"], "failed", detail[:1000])
+        if not isinstance(exc, CacheMissing):
+            db.set_status(ctx.conn, company["id"], "failed", detail[:1000])
         with stats.lock:
             stats.failed += 1
             stats.errors.append(f"{company['domain']}: {detail}")

@@ -26,6 +26,7 @@ ROLE_WEIGHTS: list[tuple[re.Pattern[str], float]] = [
 ]
 UNKNOWN_ROLE_WEIGHT = 0.3
 CORROBORATION_BONUS = 0.1
+MAX_CORROBORATING_PAGES = 2  # a name in a footer on every page isn't 10x the evidence
 DECISION_MAKER_MIN = 0.45
 
 # Email ranking for "best email": lower tuple sorts first.
@@ -43,6 +44,7 @@ def role_weight(role: str | None) -> float:
 
 
 NOT_DECISION_MAKER_CAP = 0.3
+PRIMARY_MIN = 0.3  # below this (e.g. a first name with no role) nobody is the main contact
 NAMESAKE_WEIGHT = 0.85  # the company is named after them: very likely the owner
 NAMESAKE_MIN_CONFIDENCE = 0.75
 
@@ -80,7 +82,7 @@ def person_score(role: str | None, confidence: float, n_sources: int,
         weight = max(weight, NAMESAKE_WEIGHT)
         confidence = max(confidence, NAMESAKE_MIN_CONFIDENCE)
         is_decision_maker = None if is_decision_maker is False else is_decision_maker
-    bonus = CORROBORATION_BONUS * max(0, n_sources - 1)
+    bonus = CORROBORATION_BONUS * min(MAX_CORROBORATING_PAGES, max(0, n_sources - 1))
     score = min(1.0, weight * max(0.0, min(1.0, confidence)) + bonus)
     if is_decision_maker is False:
         # Being mentioned on many pages never turns a retired founder into a lead.
@@ -131,8 +133,12 @@ def score_people(conn: Conn, company_id: int) -> list[dict]:
     for p in people:
         p["key"] = person_key(p["full_name"])
         by_key[p["key"]] = by_key.get(p["key"], 0) + p["n_sources"]
+    # Someone the page says runs the company today outranks a namesake the page doesn't
+    # (Stashluk: "Luis Francisco serves as President" beats Mary Stashluk, Licensed Plumber).
+    someone_runs_it = any(p.get("is_decision_maker") is True for p in people)
     for p in people:
-        namesake = is_namesake(p["full_name"], company.get("domain"), company.get("name"))
+        namesake = is_namesake(p["full_name"], company.get("domain"), company.get("name")) and (
+            not someone_runs_it or p.get("is_decision_maker") is True)
         if (namesake and p.get("is_decision_maker") is False
                 and not _historical(p["role"], False)):
             # The page didn't say they left; the company carries their name. Treat the model's
@@ -148,7 +154,7 @@ def score_people(conn: Conn, company_id: int) -> list[dict]:
         seen.add(p["key"])
         p["is_primary"] = False
     eligible = [p for p in people if not p["duplicate"] and p.get("is_decision_maker") is not False
-                and p["decision_maker_score"] > 0]
+                and p["decision_maker_score"] >= PRIMARY_MIN]
     if eligible:
         eligible[0]["is_primary"] = True  # a retired or deceased founder is never primary
     for p in people:

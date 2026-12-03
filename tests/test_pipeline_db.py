@@ -234,6 +234,7 @@ def test_rerun_extract_refuses_without_cache(conn, monkeypatch, tmp_path):
             stats, start="extract")
     assert "cached HTML is not on this machine" in stats.errors[0]
     assert conn.execute("SELECT count(*) n FROM people").fetchone()["n"] == 1  # untouched
+    assert db.get_company(conn, company["id"])["status"] == "crawling"  # status not changed
 
 
 def test_current_owner_page_beats_history_page(conn):
@@ -299,3 +300,32 @@ def test_dashboard_search_queues_companies(conn, monkeypatch):
     assert all(r["trade"] == "Plumbing" and r["state"] == "NJ" and r["status"] == "pending"
                and r["search_id"] == s["id"] for r in rows)
     assert search.run_queued() == 0  # nothing left to run
+
+
+def test_named_president_beats_namesake_and_bare_first_names_are_not_owners(conn):
+    from foreman import repo
+    from foreman.stages import score
+
+    ingest(conn, [CompanyIn(website="https://stashluk.test", name="Stashluk", trade="Plumbing",
+                            state="NJ"),
+                  CompanyIn(website="https://tinyroofing.test", name="Tiny Roofing",
+                            trade="Roofing", state="NJ")])
+    ids = {r["domain"]: r["id"] for r in conn.execute("SELECT id, domain FROM companies")}
+    cid = ids["stashluk.test"]
+    luis = repo.upsert_person(conn, cid, "Luis Francisco", role="President", confidence=0.95,
+                              evidence="Luis Francisco serves as President",
+                              is_decision_maker=True)
+    mary = repo.upsert_person(conn, cid, "Mary Stashluk Huettenmoser", role="Licensed Plumber",
+                              confidence=0.35, evidence="NJ Plumbing License 10381",
+                              is_decision_maker=None)
+    for i in range(10):  # her license line is in the footer of every page
+        repo.add_source(conn, "person", mary, "full_name", f"https://stashluk.test/p{i}", "x")
+    repo.add_source(conn, "person", luis, "full_name", "https://stashluk.test/about", "x")
+    people = score.score_people(conn, cid)
+    assert [p["full_name"] for p in people if p["is_primary"]] == ["Luis Francisco"]
+
+    tid = ids["tinyroofing.test"]
+    repo.upsert_person(conn, tid, "Boris", role=None, confidence=0.3, evidence="Ask for Boris",
+                       is_decision_maker=None)
+    people = score.score_people(conn, tid)
+    assert not any(p["is_primary"] for p in people)  # a bare first name isn't an owner
