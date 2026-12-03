@@ -148,3 +148,33 @@ def test_merge_current_advisor_role_is_not_overridden_by_weaker_owner_claim():
     assert (m["role"], m["is_decision_maker"]) == ("Senior Advisor", False)
     m = merge_person(_obs("Owner", 0.7, True), _obs("Senior Advisor", 0.95, False))
     assert (m["role"], m["is_decision_maker"]) == ("Senior Advisor", False)
+
+
+def test_namesake_detection():
+    from foreman.stages.score import is_namesake
+
+    assert is_namesake("Ryan Poust", "rpoustinc.com", "R. Poust Inc")
+    assert is_namesake("John Faber", "jmfplumbingandheating.com", "JMF Plumbing & Heating")
+    assert is_namesake("Brian Eckhardt", "eckhardtmechanical.com", None)
+    assert is_namesake("Vince Curcio", "curcioplumbing.com", "Curcio Plumbing")
+    assert is_namesake("Ralph Poust Jr.", "rpoustinc.com", None)  # suffix ignored
+    assert not is_namesake("Shawn", "lockwoodplumbingheating.com", None)  # first name only
+    assert not is_namesake("Don Hubbard", "benjaminfranklinplumbing.com",
+                           "Benjamin Franklin Plumbing")
+    assert not is_namesake("Amy Lee", "leeplumbing.com", None)  # surname too short to trust
+    assert not is_namesake("Jim Fox", "rpoustinc.com", None)  # nothing in common
+
+
+def test_namesake_scored_as_likely_owner_unless_former():
+    from foreman.stages.score import person_score
+
+    # "Master Plumber", model unsure: the company is named after him, so a likely owner.
+    assert person_score("Master Plumber", 0.9, 1, False, namesake=True) >= 0.6
+    # No role at all, low confidence: still medium because of the name.
+    assert person_score(None, 0.3, 1, None, namesake=True) >= 0.6
+    # The page said he's the former owner: stays out.
+    assert person_score("Former owner (R. Poust & Son)", 0.9, 1, False, namesake=True) <= 0.3
+    # Owner-level title marked not current = a past owner, even with the family name.
+    assert person_score("Owner", 0.9, 1, False, namesake=True) <= 0.3
+    # Not a namesake: unchanged.
+    assert person_score("Master Plumber", 0.9, 1, None) < 0.7

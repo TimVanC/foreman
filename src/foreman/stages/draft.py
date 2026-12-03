@@ -340,11 +340,19 @@ def run(ctx: Context, company: dict, drafter: Drafter | None = None) -> str:
     if existing is not None:
         if existing["status"] in DONE_STATUSES and not force:
             return f"skipped: current draft is {existing['status']}"
-        if not regenerate:
+        if not regenerate and _still_primary(conn, existing.get("person_id")):
             return "skipped: already drafted"
     cfg = load_outreach(ctx.options.get("outreach_path") or OUTREACH_PATH)
     rcpt, reason = eligibility(conn, company, cfg)
     if rcpt is None:
+        if existing is not None and existing["status"] in ("draft", "needs_review") \
+                and not _still_primary(conn, existing.get("person_id")):
+            # The old draft is addressed to someone who is no longer the main contact.
+            conn.execute(
+                "UPDATE drafts SET status='needs_review', review_notes=%s, updated_at=now()"
+                " WHERE id=%s",
+                ("The main contact changed after this draft was written; check who it is "
+                 f"addressed to. ({reason})", existing["id"]))
         add_note(conn, company["id"], "draft", f"skipped: {reason}")
         conn.commit()
         return f"skipped: {reason}"
@@ -374,6 +382,15 @@ def run(ctx: Context, company: dict, drafter: Drafter | None = None) -> str:
     )
     conn.commit()
     return result.status
+
+
+def _still_primary(conn: Conn, person_id: int | None) -> bool:
+    """False when the draft was written to someone who is no longer the main contact (or
+    whose person row was replaced by a re-extraction), so it should be rewritten."""
+    if person_id is None:
+        return False
+    row = conn.execute("SELECT is_primary FROM people WHERE id=%s", (person_id,)).fetchone()
+    return bool(row and row["is_primary"])
 
 
 def full_body(body: str, signature: str | None) -> str:

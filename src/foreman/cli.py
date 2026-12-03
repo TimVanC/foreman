@@ -108,16 +108,33 @@ def rerun_cmd(
     domain: Annotated[list[str] | None, typer.Option(help="Only these domains")] = None,
     status: Annotated[str, typer.Option(help="Which companies when no --domain")] = "done",
     force: Annotated[bool, typer.Option("--force", help="Also redraft approved/sent")] = False,
+    unsure_owners: Annotated[bool, typer.Option(
+        "--unsure-owners",
+        help="Only done companies with named people but no main contact, or someone marked "
+             "not a decision maker")] = False,
+    redraft: Annotated[bool, typer.Option(
+        "--redraft/--no-redraft",
+        help="Rewrite every draft (default), or only where the main contact changed")] = True,
 ) -> None:
-    """Re-run a stage and everything after it, from cached HTML. Regenerates drafts."""
+    """Re-run a stage and everything after it, from cached HTML."""
     with db.connection() as conn:
-        if domain:
+        if unsure_owners:
+            ids = [r["id"] for r in conn.execute(
+                """SELECT c.id FROM companies c
+                    WHERE c.status='done'
+                      AND EXISTS (SELECT 1 FROM people p WHERE p.company_id=c.id)
+                      AND (NOT EXISTS (SELECT 1 FROM people p
+                                        WHERE p.company_id=c.id AND p.is_primary)
+                           OR EXISTS (SELECT 1 FROM people p
+                                       WHERE p.company_id=c.id AND p.is_decision_maker IS FALSE))
+                    ORDER BY c.id""")]
+        elif domain:
             ids = [r["id"] for r in conn.execute(
                 "SELECT id FROM companies WHERE domain = ANY(%s)", (domain,))]
         else:
             ids = [r["id"] for r in conn.execute(
                 "SELECT id FROM companies WHERE status=%s ORDER BY id", (status,))]
-    stats = rerun(stage, ids, force=force)
+    stats = rerun(stage, ids, force=force, redraft=redraft)
     console.print(f"rerun {stage}: {stats.done} done, {stats.failed} failed")
     for err in stats.errors[:20]:
         console.print(f"  [red]failed[/red] {err}")

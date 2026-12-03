@@ -15,7 +15,7 @@ from foreman.config import get_settings
 
 log = logging.getLogger(__name__)
 
-PROMPT_VERSION = "extract_v3"
+PROMPT_VERSION = "extract_v4"
 
 
 class PersonOut(BaseModel):
@@ -23,7 +23,7 @@ class PersonOut(BaseModel):
     role: str
     evidence: str
     confidence: float
-    is_decision_maker: bool
+    is_decision_maker: bool | None = None
 
 
 class ContactOut(BaseModel):

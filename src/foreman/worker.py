@@ -132,7 +132,8 @@ def drain_queue(workers: int = 4, limit: int | None = None,
     return stats
 
 
-def rerun(stage: str, company_ids: list[int], *, force: bool = False) -> RunStats:
+def rerun(stage: str, company_ids: list[int], *, force: bool = False,
+          redraft: bool = True) -> RunStats:
     """Re-run `stage` and everything after it, from cached pages (no re-crawl unless
     stage == 'crawl')."""
     if stage not in STAGE_NAMES:
@@ -141,7 +142,7 @@ def rerun(stage: str, company_ids: list[int], *, force: bool = False) -> RunStat
     with db.connection() as conn:
         # A re-run means inputs changed (prompt, config, people), so drafts are regenerated;
         # approved or sent drafts are kept unless force is set.
-        ctx = Context(conn=conn, options={"regenerate_drafts": True, "force": force})
+        ctx = Context(conn=conn, options={"regenerate_drafts": redraft, "force": force})
         for cid in company_ids:
             process(ctx, db.get_company(conn, cid), stats, start=stage)
         if ctx.fetcher:

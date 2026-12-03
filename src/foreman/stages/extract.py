@@ -40,7 +40,7 @@ class PersonFinding:
     role: str
     evidence: str
     confidence: float
-    is_decision_maker: bool
+    is_decision_maker: bool | None
 
 
 @dataclass
