@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { setDraftStatus, suppressContact } from "@/app/actions";
 import { Badge, EmailBadge, Match } from "@/components/badges";
+import { CopyButton } from "@/components/copy-button";
 import { IconArrowLeft, IconExternal, IconGlobe, IconMapPin, IconMail, IconPhone, IconWrench } from "@/components/icons";
 import { DRAFT_LABEL, DRAFT_TONE, fullBody, matchLevel, ORIGIN_LABEL, sql } from "@/lib/db";
 
@@ -178,7 +179,7 @@ export default async function CompanyPage({ params }: { params: Promise<{ id: st
             <div className="card-head">
               <div>
                 <h2>Email draft</h2>
-                <p>Written from what Foreman found. Foreman never sends anything; send it from your own email tool.</p>
+                <p>Written from what Foreman found. Copy the To, subject and body into a new email in Zoho Mail and send it from there.</p>
               </div>
               {draft && (
                 <div className="right">
@@ -206,9 +207,19 @@ export default async function CompanyPage({ params }: { params: Promise<{ id: st
                         {primary?.full_name ?? "–"}
                         {bestEmail ? <span className="muted"> &lt;{bestEmail.value}&gt;</span> : null}
                       </dd>
+                      <dd className="copy-cell">
+                        {bestEmail && <CopyButton text={bestEmail.value} label="To" />}
+                      </dd>
                       <dt>Subject</dt>
                       <dd style={{ fontWeight: 600 }}>{draft.subject}</dd>
+                      <dd className="copy-cell">
+                        <CopyButton text={draft.subject} label="subject" />
+                      </dd>
                     </dl>
+                    <div className="body-bar">
+                      <span>Body</span>
+                      <CopyButton text={fullBody(draft.body, draft.signature)} label="body" />
+                    </div>
                     <pre>{fullBody(draft.body, draft.signature)}</pre>
                   </div>
                   <div className="draft-actions" style={{ marginTop: 14 }}>
