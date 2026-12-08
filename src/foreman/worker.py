@@ -9,7 +9,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
-from foreman import db
+from foreman import db, usage
 from foreman.context import Context
 from foreman.fetch import Fetcher
 from foreman.stages import (
@@ -49,6 +49,7 @@ class RunStats:
     done: int = 0
     failed: int = 0
     errors: list[str] = field(default_factory=list)
+    budget_paused: bool = False  # stopped because the monthly Claude cap was reached
     lock: threading.Lock = field(default_factory=threading.Lock)
 
 
@@ -85,6 +86,17 @@ def process(ctx: Context, company: dict, stats: RunStats, start: str = "crawl") 
         run_stages(ctx, company, start)
         with stats.lock:
             stats.done += 1
+    except usage.BudgetExceeded as exc:
+        # Not the company's fault: put it back in the queue untouched for next month.
+        ctx.conn.rollback()
+        log.warning("%s paused: %s", company["domain"], exc)
+        ctx.conn.execute(
+            "UPDATE companies SET status='pending', locked_at=NULL, error=NULL,"
+            " attempts=greatest(attempts-1, 0), updated_at=now() WHERE id=%s",
+            (company["id"],))
+        ctx.conn.commit()
+        with stats.lock:
+            stats.budget_paused = True
     except Exception as exc:
         ctx.conn.rollback()
         detail = f"{type(exc).__name__}: {exc}"
@@ -107,6 +119,15 @@ def _worker(fetcher: Fetcher, stats: RunStats, limit: int | None, counter: list[
                 if limit is not None and counter[0] >= limit:
                     return
                 counter[0] += 1
+            if stats.budget_paused:
+                return
+            try:
+                usage.check_claude_budget(conn, ctx.settings.claude_monthly_budget_usd)
+            except usage.BudgetExceeded as exc:
+                log.warning("queue paused: %s", exc)
+                with stats.lock:
+                    stats.budget_paused = True
+                return
             company = db.claim_next(conn, ctx.settings.max_attempts)
             if company is None:
                 return

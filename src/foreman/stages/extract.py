@@ -157,6 +157,7 @@ def _call(ctx: Context, llm: Extractor, company: dict, page: dict, text: str,
     cached = _cached_extraction(ctx, page["html_hash"], model)
     if cached is not None:
         return cached
+    usage.check_claude_budget(ctx.conn, ctx.settings.claude_monthly_budget_usd)
     try:
         result: LLMResult = llm.extract(page_text=text, url=page["url"],
                                         company=company.get("name") or company["domain"],

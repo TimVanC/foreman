@@ -290,6 +290,11 @@ class DraftResult:
     model: str = ""
 
 
+def _check_budget(ctx: Context) -> None:
+    if ctx.conn is not None:
+        usage.check_claude_budget(ctx.conn, ctx.settings.claude_monthly_budget_usd)
+
+
 def _record(ctx: Context, call: Call, company_id: int, what: str) -> None:
     usage.record(ctx.conn, "anthropic",
                  usage.anthropic_cost(call.model, call.input_tokens, call.output_tokens),
@@ -303,11 +308,13 @@ def generate(ctx: Context, drafter: Drafter, rcpt: Recipient, evidence: list[Evi
     feedback: list[str] | None = None
     result: DraftResult | None = None
     for attempt in (1, 2):
+        _check_budget(ctx)
         call = drafter.draft(system=system, user=build_user_message(rcpt, evidence, cfg, feedback))
         _record(ctx, call, rcpt.company_id, "draft")
         d: DraftOut = call.output  # type: ignore[assignment]
         problems = validate(d, evidence, rcpt, cfg)
         if not problems:
+            _check_budget(ctx)
             check = drafter.check(user=check_message(d, evidence, rcpt, cfg))
             _record(ctx, check, rcpt.company_id, "draft check")
             problems = check_problems(check.output)  # type: ignore[arg-type]

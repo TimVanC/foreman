@@ -80,6 +80,9 @@ def run(
         console.print(f"searches: {searches} run")
     stats = drain_queue(workers=workers, limit=limit)
     console.print(f"enriched: {stats.done} done, {stats.failed} failed")
+    if stats.budget_paused:
+        console.print("[yellow]paused: this month's Claude budget is used up;"
+                      " queued companies wait for next month[/yellow]")
     for err in stats.errors[:20]:
         console.print(f"  [red]failed[/red] {err}")
     if not no_export:

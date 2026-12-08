@@ -58,7 +58,7 @@ export default async function FindPage({
   searchParams: Promise<Record<string, string | undefined>>;
 }) {
   const sp = await searchParams;
-  const [searches, [other]] = (await Promise.all([
+  const [searches, [other], [spend]] = (await Promise.all([
     sql`
       SELECT s.id, s.trade, s.state, s.counties, s.status, s.found, s.added, s.known, s.error,
              s.created_by, s.created_at,
@@ -71,7 +71,14 @@ export default async function FindPage({
       SELECT count(*) FILTER (WHERE status IN ('pending','crawling','extracting','enriching'))::int AS working,
              count(*) FILTER (WHERE status = 'failed' AND attempts < 3)::int AS failed
         FROM companies WHERE search_id IS NULL`,
-  ])) as [SearchRow[], { working: number; failed: number }[]];
+    sql`
+      SELECT coalesce(sum(cost_usd), 0)::float AS usd FROM api_usage
+       WHERE provider = 'anthropic' AND created_at >= date_trunc('month', now())`,
+  ])) as [SearchRow[], { working: number; failed: number }[], { usd: number }[]];
+  const budget = Number(process.env.CLAUDE_MONTHLY_BUDGET ?? 10);
+  const spent = spend.usd;
+  const overBudget = budget > 0 && spent >= budget;
+  const pct = budget > 0 ? Math.min(100, (spent / budget) * 100) : 0;
   const failedTotal = other.failed + searches.reduce((n, s) => n + s.failed, 0);
   const active = searches.some((s) => s.status === "queued" || s.status === "running" || s.working > 0) || other.working > 0;
 
@@ -86,7 +93,29 @@ export default async function FindPage({
             runs each one and how to reach them. No list of websites needed.
           </p>
         </div>
+        {budget > 0 && (
+          <div className="budget" title="Claude (AI research and email drafts) spend this calendar month. Research pauses at the cap and resumes on the 1st.">
+            <div className="budget-label">
+              <span>AI spend this month</span>
+              <strong>
+                ${spent.toFixed(2)} <span>of ${budget.toFixed(0)}</span>
+              </strong>
+            </div>
+            <div className={`meter${overBudget ? " full" : pct >= 80 ? " high" : ""}`}>
+              <span style={{ width: `${pct}%` }} />
+            </div>
+          </div>
+        )}
       </div>
+
+      {overBudget && (
+        <div className="banner warn">
+          <span className="grow">
+            This month&apos;s AI budget (${budget.toFixed(0)}) is used up, so research is paused. Searches still run and
+            new companies wait in the queue; Foreman starts on them again on the 1st.
+          </span>
+        </div>
+      )}
 
       {sp.started && (
         <div className="banner ok">

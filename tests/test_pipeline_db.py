@@ -329,3 +329,35 @@ def test_named_president_beats_namesake_and_bare_first_names_are_not_owners(conn
                        is_decision_maker=None)
     people = score.score_people(conn, tid)
     assert not any(p["is_primary"] for p in people)  # a bare first name isn't an owner
+
+
+def test_claude_budget_pauses_and_requeues(conn, monkeypatch):
+    """At the monthly Claude cap, no more Claude calls are made: the company goes back to
+    the queue unharmed instead of failing, and picks up again under a higher cap."""
+    import dataclasses
+
+    monkeypatch.setenv("FOREMAN_CLAUDE_MONTHLY_BUDGET", "10")
+    ingest(conn, [CompanyIn(website=SITE, name="Ridgeway", trade="HVAC", state="NJ")])
+    conn.execute("INSERT INTO api_usage (provider, units, cost_usd) VALUES ('anthropic', 1, 10)")
+    conn.execute("INSERT INTO api_usage (provider, units, cost_usd, created_at)"
+                 " VALUES ('anthropic', 1, 50, now() - interval '40 days')")  # last month
+    conn.commit()
+    company = db.claim_next(conn, max_attempts=3)
+    ctx = Context(conn=conn, fetcher=FakeFetcher())
+    ctx.set_client("llm", FakeLLM())
+    FakeLLM.calls = 0
+    stats = RunStats()
+    process(ctx, company, stats)
+    assert stats.budget_paused and stats.failed == 0 and FakeLLM.calls == 0
+    row = db.get_company(conn, company["id"])
+    assert row["status"] == "pending" and row["attempts"] == 0 and row["locked_at"] is None
+
+    ctx.settings = dataclasses.replace(ctx.settings, claude_monthly_budget_usd=20)
+    ctx.set_client("verifier", FakeVerifier())
+    ctx.set_client("hunter", None)
+    ctx.set_client("drafter", FakeDrafterDB())
+    from foreman.stages import email_infer
+    monkeypatch.setattr(email_infer, "dns_mx", lambda d: ["aspmx.l.google.com"])
+    process(ctx, db.claim_next(conn, max_attempts=3), RunStats())
+    assert FakeLLM.calls > 0
+    assert db.get_company(conn, company["id"])["status"] == "done"

@@ -19,6 +19,30 @@ MILLIONVERIFIER_USD = 0.0007
 HUNTER_FINDER_USD = 0.049
 
 
+class BudgetExceeded(RuntimeError):
+    """This month's Claude spend has reached the cap. Work waits for next month."""
+
+
+def month_spend(conn: psycopg.Connection, provider: str) -> float:
+    row = conn.execute(
+        "SELECT coalesce(sum(cost_usd), 0) AS usd FROM api_usage"
+        " WHERE provider=%s AND created_at >= date_trunc('month', now())",
+        (provider,),
+    ).fetchone()
+    return float(row["usd"] if isinstance(row, dict) else row[0])
+
+
+def check_claude_budget(conn: psycopg.Connection | None, budget_usd: float) -> None:
+    """Raise BudgetExceeded once this calendar month's Claude spend reaches the cap.
+    A budget of 0 or less means no cap."""
+    if conn is None or budget_usd <= 0:
+        return
+    spent = month_spend(conn, "anthropic")
+    if spent >= budget_usd:
+        raise BudgetExceeded(
+            f"Claude spend this month is ${spent:.2f}, at the ${budget_usd:.2f} cap")
+
+
 def anthropic_cost(model: str, input_tokens: int, output_tokens: int) -> float:
     inp, out = ANTHROPIC_PRICES.get(model, (2.0, 10.0))
     return (input_tokens * inp + output_tokens * out) / 1_000_000

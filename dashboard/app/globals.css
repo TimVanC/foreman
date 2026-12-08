@@ -153,6 +153,15 @@ h1, h2, h3 { margin: 0; letter-spacing: -0.01em; }
 .kpi .meter span { display: block; height: 100%; background: var(--brand); border-radius: 4px; }
 
 /* ---------------------------------------------------------------- banners */
+.budget { margin-left: auto; flex-shrink: 0; width: 250px; padding: 10px 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); box-shadow: var(--shadow); }
+.budget-label { white-space: nowrap; display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 12px; color: var(--muted); }
+.budget-label strong { font-size: 14px; color: var(--ink); font-weight: 600; }
+.budget-label strong span { font-weight: 400; color: var(--muted); font-size: 12px; }
+.budget .meter { height: 5px; border-radius: 4px; background: var(--gray-bg); margin-top: 8px; overflow: hidden; }
+.budget .meter span { display: block; height: 100%; background: var(--brand); border-radius: 4px; }
+.budget .meter.high span { background: var(--warn); }
+.budget .meter.full span { background: var(--bad); }
+@media (max-width: 820px) { .page-head:has(.budget) { flex-wrap: wrap; } .budget { margin-left: 0; width: 100%; } }
 .banner { display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-radius: var(--radius); margin-bottom: 18px; border: 1px solid; }
 .banner.info { background: var(--brand-soft); border-color: var(--brand-line); color: #1e3a8a; }
 .banner.ok { background: var(--ok-bg); border-color: var(--ok-line); color: #065f46; }
