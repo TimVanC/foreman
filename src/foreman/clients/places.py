@@ -22,6 +22,10 @@ FIELDS = ",".join(
 )
 
 
+PAGE_SIZE = 20
+MAX_PAGES = 3
+
+
 @dataclass
 class Place:
     place_id: str
@@ -39,19 +43,27 @@ def search(query: str, *, max_results: int = 60, api_key: str | None = None,
     http = client or httpx.Client(timeout=30)
     headers = {"X-Goog-Api-Key": key, "X-Goog-FieldMask": FIELDS}
     places: list[Place] = []
+    seen: set[str] = set()
     token: str | None = None
     requests = 0
-    while len(places) < max_results:
-        body: dict = {"textQuery": query, "pageSize": 20, "regionCode": "US"}
+    # Text Search returns at most 60 results in pages of 20, so never more than 3 requests.
+    # Google sometimes keeps handing back a page token with an empty page; each of those
+    # requests is billed, so stop as soon as a page adds nothing new.
+    max_pages = min(MAX_PAGES, -(-max_results // PAGE_SIZE))
+    while requests < max_pages and len(places) < max_results:
+        body: dict = {"textQuery": query, "pageSize": PAGE_SIZE, "regionCode": "US"}
         if token:
             body["pageToken"] = token
         resp = http.post(URL, json=body, headers=headers)
         requests += 1
         resp.raise_for_status()
         data = resp.json()
+        added = 0
         for p in data.get("places", []):
-            if p.get("businessStatus") not in (None, "OPERATIONAL"):
+            if p["id"] in seen or p.get("businessStatus") not in (None, "OPERATIONAL"):
                 continue
+            seen.add(p["id"])
+            added += 1
             places.append(
                 Place(
                     place_id=p["id"],
@@ -61,7 +73,8 @@ def search(query: str, *, max_results: int = 60, api_key: str | None = None,
                 )
             )
         token = data.get("nextPageToken")
-        if not token:
+        if not token or added == 0:
             break
-        time.sleep(1.5)  # next page token needs a moment to become valid
+        if client is None:
+            time.sleep(1.5)  # next page token needs a moment to become valid
     return places[:max_results], requests

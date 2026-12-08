@@ -103,3 +103,37 @@ def test_duplicate_spelling_is_not_a_second_decision_maker():
          "duplicate": True},
     ]
     assert [p["id"] for p in decision_makers(people)] == [1]
+
+
+def test_places_search_stops_on_empty_pages_and_caps_at_three():
+    import httpx
+
+    from foreman.clients import places
+
+    calls = []
+
+    def page(i):
+        return [{"id": f"p{i}-{n}", "displayName": {"text": f"Co {i}-{n}"},
+                 "websiteUri": f"https://co{i}{n}.test", "businessStatus": "OPERATIONAL"}
+                for n in range(20)]
+
+    def handler(request):
+        calls.append(request)
+        if len(calls) == 1:
+            return httpx.Response(200, json={"places": page(1), "nextPageToken": "t1"})
+        # Google keeps returning a token with nothing new: must not loop.
+        return httpx.Response(200, json={"places": page(1)[:5], "nextPageToken": "t2"})
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    found, n = places.search("plumbers in Sussex County, NJ", api_key="k", client=client)
+    assert len(found) == 20 and n == 2 and len(calls) == 2
+
+    calls.clear()
+
+    def endless(request):
+        calls.append(request)
+        return httpx.Response(200, json={"places": page(len(calls)), "nextPageToken": "t"})
+
+    client = httpx.Client(transport=httpx.MockTransport(endless))
+    found, n = places.search("q", api_key="k", client=client)
+    assert n == 3 and len(found) == 60  # 60-result cap, three pages
