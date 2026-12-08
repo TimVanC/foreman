@@ -347,6 +347,8 @@ def run(ctx: Context, company: dict, drafter: Drafter | None = None) -> str:
     if existing is not None:
         if existing["status"] in DONE_STATUSES and not force:
             return f"skipped: current draft is {existing['status']}"
+        if existing.get("edited_at") and not force:
+            return "skipped: current draft was edited by hand"
         if not regenerate and _still_primary(conn, existing.get("person_id")):
             return "skipped: already drafted"
     cfg = load_outreach(ctx.options.get("outreach_path") or OUTREACH_PATH)

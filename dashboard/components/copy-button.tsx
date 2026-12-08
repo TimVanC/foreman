@@ -29,7 +29,7 @@ export function CopyButton({ text, label }: { text: string; label: string }) {
     <button type="button" className={`btn secondary sm copy-btn${copied ? " copied" : ""}`} onClick={copy}
       aria-label={`Copy ${label}`}>
       {copied ? <IconCheck size={14} /> : <IconCopy size={14} />}
-      {copied ? "Copied" : `Copy ${label}`}
+      <span className="copy-label">{copied ? "Copied" : `Copy ${label}`}</span>
     </button>
   );
 }

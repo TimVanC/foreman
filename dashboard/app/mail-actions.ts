@@ -1,0 +1,168 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { headers } from "next/headers";
+import { fullBody, sql } from "@/lib/db";
+import { connect, DATA_CENTERS, MailError, seal, send, senderFor } from "@/lib/zoho";
+
+export type FormState = { ok?: string; error?: string; at?: number };
+
+const EMAIL = /^[^\s@<>(),;:"]+@[^\s@<>(),;:"]+\.[a-z]{2,}$/i;
+
+async function currentUser(): Promise<string> {
+  const user = (await headers()).get("x-foreman-user");
+  if (!user) throw new Error("Not signed in");
+  return user;
+}
+
+type DraftRow = {
+  id: number;
+  company_id: number;
+  status: string;
+  subject: string;
+  body: string;
+  signature: string | null;
+  to_email: string | null;
+  sent_at: string | null;
+  best_email: string | null;
+};
+
+const TRANSITIONS: Record<string, string[]> = {
+  draft: ["approved", "rejected"],
+  needs_review: ["approved", "rejected"],
+  approved: ["sent", "rejected"],
+  rejected: ["approved"],
+  sent: [],
+};
+const SENDABLE = ["draft", "approved"];
+
+/**
+ * Everything Joe does to a draft goes through here, so his edits are saved before any status
+ * change or send. intent: save | approved | rejected | sent (marked sent by hand) | send.
+ */
+export async function updateDraft(_prev: FormState, formData: FormData): Promise<FormState> {
+  const user = await currentUser();
+  const id = Number(formData.get("draftId"));
+  const intent = String(formData.get("intent") ?? "save");
+  const to = String(formData.get("to") ?? "").trim();
+  const subject = String(formData.get("subject") ?? "").replace(/\s+/g, " ").trim();
+  const text = String(formData.get("body") ?? "").replace(/\r\n/g, "\n").trim();
+  if (!Number.isInteger(id) || id <= 0) return { error: "Unknown draft." };
+
+  const [d] = (await sql`
+    SELECT d.id, d.company_id, d.status, d.subject, d.body, d.signature, d.to_email, d.sent_at,
+           (SELECT value FROM contacts c WHERE c.company_id = d.company_id AND c.type = 'email'
+               AND c.is_best AND NOT c.suppressed LIMIT 1) AS best_email
+      FROM drafts d WHERE d.id = ${id}`) as DraftRow[];
+  if (!d) return { error: "This draft no longer exists." };
+  if (d.status === "sent" || d.sent_at) return { error: "This email was already sent." };
+  if (!subject) return { error: "The subject is empty." };
+  if (!text) return { error: "The email body is empty." };
+  if (to && !EMAIL.test(to)) return { error: `"${to}" doesn't look like an email address.` };
+
+  // Save edits (only what actually changed).
+  const original = fullBody(d.body, d.signature);
+  const bodyChanged = text !== original;
+  const toOverride = to && to.toLowerCase() !== (d.best_email ?? "").toLowerCase() ? to : null;
+  const changed = bodyChanged || subject !== d.subject || toOverride !== (d.to_email ?? null);
+  if (changed) {
+    await sql`
+      UPDATE drafts SET subject = ${subject},
+             body = ${bodyChanged ? text : d.body},
+             signature = ${bodyChanged ? null : d.signature},
+             to_email = ${toOverride},
+             edited_by = ${user}, edited_at = now(), updated_at = now()
+       WHERE id = ${id} AND sent_at IS NULL`;
+  }
+
+  if (intent === "save") {
+    revalidatePath("/company/[id]", "page");
+    return { ok: changed ? "Changes saved." : "No changes to save.", at: Date.now() };
+  }
+
+  if (intent !== "send") {
+    if (!(TRANSITIONS[d.status] ?? []).includes(intent)) return { error: "That action isn't available now." };
+    await sql`UPDATE drafts SET status = ${intent}, updated_at = now() WHERE id = ${id}`;
+    revalidatePath("/", "layout");
+    return { ok: changed ? "Saved." : undefined, at: Date.now() };
+  }
+
+  // ---- send
+  if (!SENDABLE.includes(d.status)) {
+    return { error: d.status === "needs_review" ? "Approve this draft before sending it." : "This draft can't be sent." };
+  }
+  const recipient = to || d.best_email;
+  if (!recipient) return { error: "Add an email address in the To field." };
+  const sender = await senderFor(user);
+  if (!sender) return { error: "Connect your Zoho Mail mailbox in Settings first." };
+
+  const [suppressed] = await sql`
+    SELECT 1 FROM contacts WHERE lower(value) = lower(${recipient}) AND suppressed LIMIT 1`;
+  if (suppressed) return { error: `${recipient} asked not to be contacted. Foreman won't email this address.` };
+  const [earlier] = (await sql`
+    SELECT sent_at, sent_by FROM drafts WHERE lower(sent_to) = lower(${recipient}) AND id <> ${id}
+     ORDER BY sent_at DESC LIMIT 1`) as { sent_at: string; sent_by: string }[];
+  if (earlier) {
+    const when = new Date(earlier.sent_at).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+    return { error: `${recipient} was already emailed from Foreman (${earlier.sent_by}, ${when}).` };
+  }
+
+  // Claim the draft so a double click or a second tab can't send it twice.
+  const claimed = await sql`
+    UPDATE drafts SET sending_at = now(), send_error = NULL
+     WHERE id = ${id} AND sent_at IS NULL AND status IN ('draft', 'approved')
+       AND (sending_at IS NULL OR sending_at < now() - interval '2 minutes')
+    RETURNING id`;
+  if (claimed.length === 0) return { error: "This email is already being sent." };
+
+  const [fresh] = (await sql`SELECT subject, body, signature FROM drafts WHERE id = ${id}`) as DraftRow[];
+  try {
+    const messageId = await send(sender, recipient, fresh.subject, fullBody(fresh.body, fresh.signature));
+    await sql`
+      UPDATE drafts SET status = 'sent', sent_at = now(), sent_by = ${user}, sent_from = ${sender.from_address},
+             sent_to = ${recipient}, provider_message_id = ${messageId}, sending_at = NULL, updated_at = now()
+       WHERE id = ${id}`;
+  } catch (e) {
+    const msg = e instanceof MailError ? e.message : "Couldn't reach Zoho Mail. Nothing was sent; try again.";
+    await sql`UPDATE drafts SET sending_at = NULL, send_error = ${msg} WHERE id = ${id}`;
+    return { error: msg };
+  }
+  revalidatePath("/", "layout");
+  return { ok: `Sent to ${recipient} from ${sender.from_address}.`, at: Date.now() };
+}
+
+/** Settings: connect the signed-in user's Zoho Mail mailbox with a Self Client grant code. */
+export async function connectZoho(_prev: FormState, formData: FormData): Promise<FormState> {
+  const user = await currentUser();
+  const dc = String(formData.get("dc") ?? "com");
+  const clientId = String(formData.get("clientId") ?? "").trim();
+  const clientSecret = String(formData.get("clientSecret") ?? "").trim();
+  const code = String(formData.get("code") ?? "").trim();
+  if (!DATA_CENTERS[dc]) return { error: "Pick your Zoho data center." };
+  if (!clientId || !clientSecret || !code) return { error: "Fill in the Client ID, Client Secret and code." };
+  try {
+    const c = await connect(dc, clientId, clientSecret, code);
+    const secretEnc = await seal(clientSecret);
+    const refreshEnc = await seal(c.refreshToken);
+    await sql`
+      INSERT INTO mail_senders (username, data_center, from_address, display_name, account_id,
+                                client_id, client_secret_enc, refresh_token_enc)
+      VALUES (${user}, ${dc}, ${c.fromAddress}, ${c.displayName}, ${c.accountId},
+              ${clientId}, ${secretEnc}, ${refreshEnc})
+      ON CONFLICT (username) DO UPDATE SET
+        data_center = EXCLUDED.data_center, from_address = EXCLUDED.from_address,
+        display_name = EXCLUDED.display_name, account_id = EXCLUDED.account_id,
+        client_id = EXCLUDED.client_id, client_secret_enc = EXCLUDED.client_secret_enc,
+        refresh_token_enc = EXCLUDED.refresh_token_enc, connected_at = now()`;
+  } catch (e) {
+    return { error: e instanceof MailError ? e.message : "Couldn't reach Zoho. Try again." };
+  }
+  revalidatePath("/settings");
+  return { ok: "Zoho Mail connected.", at: Date.now() };
+}
+
+export async function disconnectZoho() {
+  const user = await currentUser();
+  await sql`DELETE FROM mail_senders WHERE username = ${user}`;
+  revalidatePath("/settings");
+}

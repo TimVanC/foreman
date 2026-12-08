@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
-import { IconMail, IconSearch, IconUsers } from "./icons";
+import { IconMail, IconSearch, IconSettings, IconUsers } from "./icons";
 
 /** Sidebar on desktop; a bottom tab bar on phones (styled in globals.css). */
 export function Nav({ drafts, working }: { drafts: number; working: number }) {
@@ -38,6 +38,13 @@ export function Nav({ drafts, working }: { drafts: number; working: number }) {
         </span>
         <span className="long">Find leads</span>
         <span className="short">Find</span>
+      </Link>
+      <Link href="/settings" className={path.startsWith("/settings") ? "active" : ""}>
+        <span className="nav-icon">
+          <IconSettings />
+        </span>
+        <span className="long">Settings</span>
+        <span className="short">Settings</span>
       </Link>
     </nav>
   );

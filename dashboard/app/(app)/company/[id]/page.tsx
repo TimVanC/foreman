@@ -1,10 +1,13 @@
 import Link from "next/link";
+import { headers } from "next/headers";
 import { notFound } from "next/navigation";
-import { setDraftStatus, suppressContact } from "@/app/actions";
+import { suppressContact } from "@/app/actions";
 import { Badge, EmailBadge, Match } from "@/components/badges";
 import { CopyButton } from "@/components/copy-button";
+import { DraftEditor } from "@/components/draft-editor";
 import { IconArrowLeft, IconExternal, IconGlobe, IconMapPin, IconMail, IconPhone, IconWrench } from "@/components/icons";
 import { DRAFT_LABEL, DRAFT_TONE, fullBody, matchLevel, ORIGIN_LABEL, sql } from "@/lib/db";
+import { senderFor } from "@/lib/zoho";
 
 export const dynamic = "force-dynamic";
 
@@ -59,23 +62,14 @@ type Draft = {
   review_notes: string | null;
   attempts: number;
   created_at: string;
-};
-
-const NEXT_ACTIONS: Record<string, { status: string; label: string; kind: string }[]> = {
-  draft: [
-    { status: "approved", label: "Approve", kind: "success" },
-    { status: "rejected", label: "Reject", kind: "danger" },
-  ],
-  needs_review: [
-    { status: "approved", label: "Approve anyway", kind: "success" },
-    { status: "rejected", label: "Reject", kind: "danger" },
-  ],
-  approved: [
-    { status: "sent", label: "Mark as sent", kind: "" },
-    { status: "rejected", label: "Reject", kind: "danger" },
-  ],
-  rejected: [{ status: "approved", label: "Approve", kind: "secondary" }],
-  sent: [],
+  to_email: string | null;
+  edited_by: string | null;
+  edited_at: string | null;
+  sent_at: string | null;
+  sent_by: string | null;
+  sent_from: string | null;
+  sent_to: string | null;
+  send_error: string | null;
 };
 
 const STATUS_TEXT: Record<string, string> = {
@@ -123,11 +117,14 @@ export default async function CompanyPage({ params }: { params: Promise<{ id: st
          WHERE (s.entity_type = 'company' AND s.entity_id = ${id})
             OR (s.entity_type = 'person' AND s.entity_id IN (SELECT id FROM people WHERE company_id = ${id}))
             OR (s.entity_type = 'contact' AND s.entity_id IN (SELECT id FROM contacts WHERE company_id = ${id}))`,
-    sql`SELECT id, subject, body, signature, evidence_ids, status, review_notes, attempts, created_at
+    sql`SELECT id, subject, body, signature, evidence_ids, status, review_notes, attempts, created_at,
+               to_email, edited_by, edited_at, sent_at, sent_by, sent_from, sent_to, send_error
           FROM drafts WHERE company_id = ${id} ORDER BY id DESC LIMIT 1`,
   ])) as [Person[], Contact[], Source[], Draft[]];
 
   const draft = drafts[0];
+  const user = (await headers()).get("x-foreman-user") ?? "";
+  const sender = user ? await senderFor(user) : null;
   const primary = people.find((p) => p.is_primary);
   const facts = sources.filter((s) => s.entity_type === "company" && s.field.startsWith("fact:"));
   const sourceById = new Map(sources.map((s) => [Number(s.id), s]));
@@ -179,7 +176,10 @@ export default async function CompanyPage({ params }: { params: Promise<{ id: st
             <div className="card-head">
               <div>
                 <h2>Email draft</h2>
-                <p>Written from what Foreman found. Copy the To, subject and body into a new email in Zoho Mail and send it from there.</p>
+                <p>
+                  Written from what Foreman found. Edit anything, then send it from your Zoho Mail mailbox, or copy it into
+                  a new email.
+                </p>
               </div>
               {draft && (
                 <div className="right">
@@ -200,42 +200,60 @@ export default async function CompanyPage({ params }: { params: Promise<{ id: st
                       </ul>
                     </div>
                   )}
-                  <div className="email-preview">
-                    <dl className="hdr">
-                      <dt>To</dt>
-                      <dd>
-                        {primary?.full_name ?? "–"}
-                        {bestEmail ? <span className="muted"> &lt;{bestEmail.value}&gt;</span> : null}
-                      </dd>
-                      <dd className="copy-cell">
-                        {bestEmail && <CopyButton text={bestEmail.value} label="To" />}
-                      </dd>
-                      <dt>Subject</dt>
-                      <dd style={{ fontWeight: 600 }}>{draft.subject}</dd>
-                      <dd className="copy-cell">
-                        <CopyButton text={draft.subject} label="subject" />
-                      </dd>
-                    </dl>
-                    <div className="body-bar">
-                      <span>Body</span>
-                      <CopyButton text={fullBody(draft.body, draft.signature)} label="body" />
-                    </div>
-                    <pre>{fullBody(draft.body, draft.signature)}</pre>
-                  </div>
-                  <div className="draft-actions" style={{ marginTop: 14 }}>
-                    {(NEXT_ACTIONS[draft.status] ?? []).map((a) => (
-                      <form key={a.status} action={setDraftStatus}>
-                        <input type="hidden" name="draftId" value={draft.id} />
-                        <input type="hidden" name="status" value={a.status} />
-                        <button className={`btn ${a.kind}`} type="submit">
-                          {a.label}
-                        </button>
-                      </form>
-                    ))}
-                    <span className="muted" style={{ fontSize: 12.5, marginLeft: "auto" }}>
-                      Approved drafts are included in the CSV export.
-                    </span>
-                  </div>
+                  {draft.status === "sent" ? (
+                    <>
+                      <div className="sent-box">
+                        <IconMail size={16} />
+                        <span>
+                          {draft.sent_at ? (
+                            <>
+                              Sent to <strong>{draft.sent_to}</strong> from {draft.sent_from} by {draft.sent_by} on{" "}
+                              {new Date(draft.sent_at).toLocaleString("en-US", {
+                                month: "short",
+                                day: "numeric",
+                                hour: "numeric",
+                                minute: "2-digit",
+                                timeZone: "America/New_York",
+                              })}
+                              . Replies go to that mailbox.
+                            </>
+                          ) : (
+                            <>Marked as sent by hand.</>
+                          )}
+                        </span>
+                      </div>
+                      <div className="email-preview">
+                        <dl className="hdr">
+                          <dt>To</dt>
+                          <dd>{draft.sent_to ?? draft.to_email ?? bestEmail?.value ?? "–"}</dd>
+                          <dd />
+                          <dt>Subject</dt>
+                          <dd style={{ fontWeight: 600 }}>{draft.subject}</dd>
+                          <dd className="copy-cell">
+                            <CopyButton text={draft.subject} label="subject" />
+                          </dd>
+                        </dl>
+                        <pre>{fullBody(draft.body, draft.signature)}</pre>
+                      </div>
+                    </>
+                  ) : (
+                    <DraftEditor
+                      key={draft.id}
+                      draftId={draft.id}
+                      status={draft.status}
+                      recipientName={primary?.full_name ?? null}
+                      to={draft.to_email ?? bestEmail?.value ?? ""}
+                      subject={draft.subject}
+                      body={fullBody(draft.body, draft.signature)}
+                      sendFrom={sender?.from_address ?? null}
+                      sendError={draft.send_error}
+                    />
+                  )}
+                  {draft.edited_at && draft.status !== "sent" && (
+                    <p className="muted" style={{ fontSize: 12.5, margin: "10px 0 0" }}>
+                      Edited by {draft.edited_by}. Foreman won&apos;t rewrite this draft.
+                    </p>
+                  )}
                   {draft.evidence_ids.length > 0 && (
                     <>
                       <div className="field-label" style={{ margin: "20px 0 10px" }}>

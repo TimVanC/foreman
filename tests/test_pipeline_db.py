@@ -392,3 +392,19 @@ def test_hunter_budget_skips_lookup(conn):
     ctx.settings = dataclasses.replace(ctx.settings, hunter_monthly_budget_usd=0)  # no cap
     assert fallback.run(ctx, db.get_company(conn, cid), hunter=FakeHunter()) is True
     assert FakeHunter.calls == 1
+
+
+def test_hand_edited_draft_is_not_rewritten(conn):
+    from foreman.stages import draft
+
+    ingest(conn, [CompanyIn(website=SITE, name="Ridgeway", trade="HVAC", state="NJ")])
+    cid = conn.execute("SELECT id FROM companies").fetchone()["id"]
+    conn.execute(
+        "INSERT INTO drafts (company_id, subject, opener, body, prompt_version, model, edited_at,"
+        " edited_by, to_email) VALUES (%s, 's', 'o', 'Joe wrote this', 'v', 'm', now(), 'joe',"
+        " 'mike@ridgewayhvac.test')", (cid,))
+    conn.commit()
+    ctx = Context(conn=conn, options={"regenerate_drafts": True})
+    assert draft.run(ctx, db.get_company(conn, cid), drafter=FakeDrafterDB()) \
+        == "skipped: current draft was edited by hand"
+    assert conn.execute("SELECT count(*) n FROM drafts").fetchone()["n"] == 1

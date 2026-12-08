@@ -1,0 +1,178 @@
+import "server-only";
+import { sql } from "@/lib/db";
+
+// Zoho Mail over its REST API, authorized with a Zoho "Self Client" (no redirect URL needed).
+// Docs: zoho.com/accounts/protocol/oauth/self-client and zoho.com/mail/help/api.
+
+export const DATA_CENTERS: Record<string, { label: string; accounts: string; mail: string }> = {
+  com: { label: "United States (zoho.com)", accounts: "https://accounts.zoho.com", mail: "https://mail.zoho.com" },
+  eu: { label: "Europe (zoho.eu)", accounts: "https://accounts.zoho.eu", mail: "https://mail.zoho.eu" },
+  in: { label: "India (zoho.in)", accounts: "https://accounts.zoho.in", mail: "https://mail.zoho.in" },
+  "com.au": { label: "Australia (zoho.com.au)", accounts: "https://accounts.zoho.com.au", mail: "https://mail.zoho.com.au" },
+  jp: { label: "Japan (zoho.jp)", accounts: "https://accounts.zoho.jp", mail: "https://mail.zoho.jp" },
+  ca: { label: "Canada (zohocloud.ca)", accounts: "https://accounts.zohocloud.ca", mail: "https://mail.zohocloud.ca" },
+};
+
+export const SCOPES = "ZohoMail.messages.CREATE,ZohoMail.accounts.READ";
+
+export type Sender = {
+  username: string;
+  data_center: string;
+  from_address: string;
+  display_name: string | null;
+  account_id: string;
+  client_id: string;
+  client_secret_enc: string;
+  refresh_token_enc: string;
+  connected_at: string;
+};
+
+export class MailError extends Error {}
+
+// ---------------------------------------------------------------- secrets at rest
+
+const enc = new TextEncoder();
+
+async function key(): Promise<CryptoKey> {
+  const secret = process.env.MAIL_SECRET || process.env.SESSION_SECRET || "";
+  if (secret.length < 32) throw new MailError("SESSION_SECRET must be set (32+ characters)");
+  const digest = await crypto.subtle.digest("SHA-256", enc.encode(`foreman-mail:${secret}`));
+  return crypto.subtle.importKey("raw", digest, "AES-GCM", false, ["encrypt", "decrypt"]);
+}
+
+function b64(bytes: Uint8Array): string {
+  return Buffer.from(bytes).toString("base64");
+}
+
+export async function seal(plain: string): Promise<string> {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, await key(), enc.encode(plain)));
+  return `v1.${b64(iv)}.${b64(ct)}`;
+}
+
+export async function open(sealed: string): Promise<string> {
+  const [v, iv, ct] = sealed.split(".");
+  if (v !== "v1" || !iv || !ct) throw new MailError("Stored Zoho credentials are unreadable; reconnect Zoho Mail.");
+  try {
+    const plain = await crypto.subtle.decrypt(
+      { name: "AES-GCM", iv: Buffer.from(iv, "base64") },
+      await key(),
+      Buffer.from(ct, "base64"),
+    );
+    return new TextDecoder().decode(plain);
+  } catch {
+    throw new MailError("Stored Zoho credentials can't be decrypted (was SESSION_SECRET changed?); reconnect Zoho Mail.");
+  }
+}
+
+// ---------------------------------------------------------------- OAuth
+
+type TokenResponse = { access_token?: string; refresh_token?: string; error?: string };
+
+async function token(dc: string, params: Record<string, string>): Promise<TokenResponse> {
+  const center = DATA_CENTERS[dc];
+  if (!center) throw new MailError("Unknown Zoho data center.");
+  const res = await fetch(`${center.accounts}/oauth/v2/token`, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams(params),
+    cache: "no-store",
+  });
+  const data = (await res.json().catch(() => ({}))) as TokenResponse;
+  if (!res.ok && !data.error) data.error = `HTTP ${res.status}`;
+  return data;
+}
+
+function explain(error: string | undefined): string {
+  switch (error) {
+    case "invalid_code":
+      return "Zoho rejected the code. Codes expire a few minutes after you create them, and each works once; generate a new one and paste it right away.";
+    case "invalid_client":
+    case "invalid_client_secret":
+      return "Zoho didn't recognize the Client ID or Client Secret, or they belong to a different data center.";
+    default:
+      return `Zoho returned an error${error ? `: ${error}` : ""}.`;
+  }
+}
+
+/** Trade a one-time grant code for a refresh token, then look up the mailbox it belongs to. */
+export async function connect(dc: string, clientId: string, clientSecret: string, code: string) {
+  const t = await token(dc, {
+    grant_type: "authorization_code",
+    client_id: clientId,
+    client_secret: clientSecret,
+    code,
+  });
+  if (!t.refresh_token || !t.access_token) throw new MailError(explain(t.error));
+  const res = await fetch(`${DATA_CENTERS[dc].mail}/api/accounts`, {
+    headers: { Authorization: `Zoho-oauthtoken ${t.access_token}`, Accept: "application/json" },
+    cache: "no-store",
+  });
+  const body = (await res.json().catch(() => ({}))) as {
+    data?: { accountId: string; primaryEmailAddress?: string; mailboxAddress?: string; displayName?: string; type?: string }[];
+  };
+  const account = (body.data ?? []).find((a) => a.type !== "IMAP_ACCOUNT" && a.accountId) ?? body.data?.[0];
+  const from = account?.primaryEmailAddress || account?.mailboxAddress;
+  if (!res.ok || !account || !from) {
+    throw new MailError(
+      `Connected to Zoho, but couldn't read the mailbox (HTTP ${res.status}). Make sure the code was created with the scopes ${SCOPES}.`,
+    );
+  }
+  return {
+    accountId: String(account.accountId),
+    fromAddress: from,
+    displayName: account.displayName ?? null,
+    refreshToken: t.refresh_token,
+  };
+}
+
+async function accessToken(s: Sender): Promise<string> {
+  const t = await token(s.data_center, {
+    grant_type: "refresh_token",
+    client_id: s.client_id,
+    client_secret: await open(s.client_secret_enc),
+    refresh_token: await open(s.refresh_token_enc),
+  });
+  if (!t.access_token) {
+    throw new MailError(`Zoho wouldn't renew access (${t.error ?? "unknown error"}). Reconnect Zoho Mail in Settings.`);
+  }
+  return t.access_token;
+}
+
+// ---------------------------------------------------------------- sending
+
+export async function senderFor(username: string): Promise<Sender | null> {
+  const [s] = (await sql`SELECT * FROM mail_senders WHERE username = ${username}`) as Sender[];
+  return s ?? null;
+}
+
+/** Send a plain-text email from the sender's own mailbox. Returns Zoho's message id if given. */
+export async function send(s: Sender, to: string, subject: string, text: string): Promise<string | null> {
+  const access = await accessToken(s);
+  const res = await fetch(`${DATA_CENTERS[s.data_center].mail}/api/accounts/${encodeURIComponent(s.account_id)}/messages`, {
+    method: "POST",
+    headers: {
+      Authorization: `Zoho-oauthtoken ${access}`,
+      "Content-Type": "application/json",
+      Accept: "application/json",
+    },
+    body: JSON.stringify({
+      fromAddress: s.from_address,
+      toAddress: to,
+      subject,
+      content: text,
+      mailFormat: "plaintext",
+    }),
+    cache: "no-store",
+  });
+  const body = (await res.json().catch(() => ({}))) as {
+    status?: { code?: number; description?: string };
+    data?: { messageId?: string | number; errorCode?: string; moreInfo?: string };
+  };
+  const code = body.status?.code ?? res.status;
+  if (!res.ok || code >= 300) {
+    const why = body.data?.moreInfo || body.data?.errorCode || body.status?.description || `HTTP ${res.status}`;
+    throw new MailError(`Zoho didn't send the email: ${why}`);
+  }
+  return body.data?.messageId != null ? String(body.data.messageId) : null;
+}

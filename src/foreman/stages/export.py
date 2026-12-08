@@ -17,7 +17,7 @@ COLUMNS = [
 QUERY = """
 SELECT c.id, c.name, c.domain, c.trade, c.county,
        p.full_name, p.role, p.decision_maker_score, p.evidence,
-       e.value AS email, e.verification_status, e.origin AS email_origin,
+       coalesce(d.to_email, e.value) AS email, e.verification_status, e.origin AS email_origin,
        ph.value AS phone,
        (SELECT string_agg(DISTINCT s.source_url, ' ' ORDER BY s.source_url)
           FROM sources s
