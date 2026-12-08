@@ -361,3 +361,34 @@ def test_claude_budget_pauses_and_requeues(conn, monkeypatch):
     process(ctx, db.claim_next(conn, max_attempts=3), RunStats())
     assert FakeLLM.calls > 0
     assert db.get_company(conn, company["id"])["status"] == "done"
+
+
+def test_hunter_budget_skips_lookup(conn):
+    """Over the monthly Hunter cap, the lookup is skipped (with a note) and the company
+    carries on; under it, Hunter is called."""
+    import dataclasses
+
+    from foreman import repo
+    from foreman.stages import fallback
+
+    class FakeHunter:
+        calls = 0
+
+        def find(self, domain, first, last):
+            FakeHunter.calls += 1
+            return None
+
+    ingest(conn, [CompanyIn(website=SITE, name="Ridgeway", trade="HVAC", state="NJ")])
+    cid = conn.execute("SELECT id FROM companies").fetchone()["id"]
+    repo.upsert_person(conn, cid, "Mike Kowalski", role="President", confidence=0.95,
+                       evidence="President", is_decision_maker=True)
+    conn.execute("INSERT INTO api_usage (provider, units, cost_usd) VALUES ('hunter', 1, 10)")
+    conn.commit()
+    ctx = Context(conn=conn)
+    assert fallback.run(ctx, db.get_company(conn, cid), hunter=FakeHunter()) is False
+    assert FakeHunter.calls == 0
+    assert "at the $10.00 cap" in db.get_company(conn, cid)["notes"]["hunter"]
+
+    ctx.settings = dataclasses.replace(ctx.settings, hunter_monthly_budget_usd=0)  # no cap
+    assert fallback.run(ctx, db.get_company(conn, cid), hunter=FakeHunter()) is True
+    assert FakeHunter.calls == 1

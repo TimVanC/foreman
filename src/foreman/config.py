@@ -31,6 +31,7 @@ class Settings:
     escalate_model: str = "claude-sonnet-5-5"
     max_attempts: int = 3
     claude_monthly_budget_usd: float = 10.0
+    hunter_monthly_budget_usd: float = 10.0
     record_sources: tuple[str, ...] = field(default_factory=lambda: ("bbb",))
     prompts_dir: Path = ROOT / "prompts"
     migrations_dir: Path = ROOT / "migrations"
@@ -63,5 +64,6 @@ def get_settings() -> Settings:
         escalate_model=_env("FOREMAN_ESCALATE_MODEL", "claude-sonnet-5-5"),
         max_attempts=int(_env("FOREMAN_MAX_ATTEMPTS", "3")),
         claude_monthly_budget_usd=float(_env("FOREMAN_CLAUDE_MONTHLY_BUDGET", "10")),
+        hunter_monthly_budget_usd=float(_env("FOREMAN_HUNTER_MONTHLY_BUDGET", "10")),
         record_sources=tuple(s.strip() for s in sources.split(",") if s.strip()),
     )

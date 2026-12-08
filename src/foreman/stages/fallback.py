@@ -51,6 +51,14 @@ def run(ctx: Context, company: dict, hunter=None, verifier=None) -> bool:
             )
             conn.commit()
         return False
+    capped = usage.over_budget(conn, "hunter", ctx.settings.hunter_monthly_budget_usd)
+    if capped:
+        # Hunter is a last resort; the company still finishes without it. Re-run these
+        # next month with: foreman rerun --stage fallback
+        log.info("hunter skipped for %s: %s", company["domain"], capped)
+        add_note(conn, company["id"], "hunter", f"skipped: {capped}")
+        conn.commit()
+        return False
     try:
         found = hunter.find(company["domain"], name.first, name.last)
     except Exception as exc:

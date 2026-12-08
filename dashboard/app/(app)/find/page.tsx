@@ -72,13 +72,16 @@ export default async function FindPage({
              count(*) FILTER (WHERE status = 'failed' AND attempts < 3)::int AS failed
         FROM companies WHERE search_id IS NULL`,
     sql`
-      SELECT coalesce(sum(cost_usd), 0)::float AS usd FROM api_usage
-       WHERE provider = 'anthropic' AND created_at >= date_trunc('month', now())`,
-  ])) as [SearchRow[], { working: number; failed: number }[], { usd: number }[]];
-  const budget = Number(process.env.CLAUDE_MONTHLY_BUDGET ?? 10);
-  const spent = spend.usd;
-  const overBudget = budget > 0 && spent >= budget;
-  const pct = budget > 0 ? Math.min(100, (spent / budget) * 100) : 0;
+      SELECT coalesce(sum(cost_usd) FILTER (WHERE provider = 'anthropic'), 0)::float AS claude,
+             coalesce(sum(cost_usd) FILTER (WHERE provider = 'hunter'), 0)::float AS hunter
+        FROM api_usage WHERE created_at >= date_trunc('month', now())`,
+  ])) as [SearchRow[], { working: number; failed: number }[], { claude: number; hunter: number }[]];
+  const meters = [
+    { label: "AI research", spent: spend.claude, budget: Number(process.env.CLAUDE_MONTHLY_BUDGET ?? 10) },
+    { label: "Hunter lookups", spent: spend.hunter, budget: Number(process.env.HUNTER_MONTHLY_BUDGET ?? 10) },
+  ].filter((m) => m.budget > 0);
+  const claudeOver = meters[0]?.label === "AI research" && meters[0].spent >= meters[0].budget;
+  const hunterOver = meters.some((m) => m.label === "Hunter lookups" && m.spent >= m.budget);
   const failedTotal = other.failed + searches.reduce((n, s) => n + s.failed, 0);
   const active = searches.some((s) => s.status === "queued" || s.status === "running" || s.working > 0) || other.working > 0;
 
@@ -93,26 +96,42 @@ export default async function FindPage({
             runs each one and how to reach them. No list of websites needed.
           </p>
         </div>
-        {budget > 0 && (
-          <div className="budget" title="Claude (AI research and email drafts) spend this calendar month. Research pauses at the cap and resumes on the 1st.">
-            <div className="budget-label">
-              <span>AI spend this month</span>
-              <strong>
-                ${spent.toFixed(2)} <span>of ${budget.toFixed(0)}</span>
-              </strong>
-            </div>
-            <div className={`meter${overBudget ? " full" : pct >= 80 ? " high" : ""}`}>
-              <span style={{ width: `${pct}%` }} />
-            </div>
+        {meters.length > 0 && (
+          <div className="budget" title="Spend this calendar month. At a cap, AI research pauses and Hunter lookups are skipped until the 1st.">
+            <div className="budget-title">Spend this month</div>
+            {meters.map((m) => {
+              const pct = Math.min(100, (m.spent / m.budget) * 100);
+              return (
+                <div key={m.label} className="budget-row">
+                  <div className="budget-label">
+                    <span>{m.label}</span>
+                    <strong>
+                      ${m.spent.toFixed(2)} <span>of ${m.budget.toFixed(0)}</span>
+                    </strong>
+                  </div>
+                  <div className={`meter${m.spent >= m.budget ? " full" : pct >= 80 ? " high" : ""}`}>
+                    <span style={{ width: `${pct}%` }} />
+                  </div>
+                </div>
+              );
+            })}
           </div>
         )}
       </div>
 
-      {overBudget && (
+      {claudeOver && (
         <div className="banner warn">
           <span className="grow">
-            This month&apos;s AI budget (${budget.toFixed(0)}) is used up, so research is paused. Searches still run and
-            new companies wait in the queue; Foreman starts on them again on the 1st.
+            This month&apos;s AI budget is used up, so research is paused. Searches still run and new companies wait in
+            the queue; Foreman starts on them again on the 1st.
+          </span>
+        </div>
+      )}
+      {hunterOver && (
+        <div className="banner warn">
+          <span className="grow">
+            This month&apos;s Hunter budget is used up. Research continues, but Foreman won&apos;t ask Hunter for an
+            owner&apos;s email when the website doesn&apos;t list one, so fewer leads will have an email until the 1st.
           </span>
         </div>
       )}

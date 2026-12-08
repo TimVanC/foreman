@@ -32,15 +32,22 @@ def month_spend(conn: psycopg.Connection, provider: str) -> float:
     return float(row["usd"] if isinstance(row, dict) else row[0])
 
 
-def check_claude_budget(conn: psycopg.Connection | None, budget_usd: float) -> None:
-    """Raise BudgetExceeded once this calendar month's Claude spend reaches the cap.
-    A budget of 0 or less means no cap."""
+def over_budget(conn: psycopg.Connection | None, provider: str, budget_usd: float) -> str | None:
+    """A message if this calendar month's spend with `provider` has reached the cap, else
+    None. A budget of 0 or less means no cap."""
     if conn is None or budget_usd <= 0:
-        return
-    spent = month_spend(conn, "anthropic")
+        return None
+    spent = month_spend(conn, provider)
     if spent >= budget_usd:
-        raise BudgetExceeded(
-            f"Claude spend this month is ${spent:.2f}, at the ${budget_usd:.2f} cap")
+        return f"{provider} spend this month is ${spent:.2f}, at the ${budget_usd:.2f} cap"
+    return None
+
+
+def check_claude_budget(conn: psycopg.Connection | None, budget_usd: float) -> None:
+    """Raise BudgetExceeded once this calendar month's Claude spend reaches the cap."""
+    msg = over_budget(conn, "anthropic", budget_usd)
+    if msg:
+        raise BudgetExceeded(msg)
 
 
 def anthropic_cost(model: str, input_tokens: int, output_tokens: int) -> float:
