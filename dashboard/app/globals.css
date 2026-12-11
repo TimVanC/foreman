@@ -282,6 +282,8 @@ details.legend summary:hover { color: var(--ink); }
 .meta a:hover { color: var(--brand); }
 .split { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 20px; align-items: start; }
 .stack { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+/* A table that stacks on phones (table.data.stack) is still a table on wide screens. */
+table.data.stack { display: table; }
 .split .card:has(table) { overflow-x: auto; }
 .kv { display: grid; grid-template-columns: 96px 1fr; gap: 12px 12px; font-size: 13.5px; }
 .kv dt { color: var(--muted); }
