@@ -229,12 +229,9 @@ export default async function LeadsPage({
               <thead>
                 <tr>
                   <th>Company</th>
-                  <th>Owner or decision maker</th>
-                  <th>Best email</th>
-                  <th>Phone</th>
-                  <th title="How sure Foreman is that this person runs the company">Owner match</th>
+                  <th title="Who runs the company, and how sure Foreman is about it">Owner or decision maker</th>
+                  <th>Best email and phone</th>
                   <th>Email draft</th>
-                  <th aria-label="Open" />
                 </tr>
               </thead>
               <tbody>
@@ -257,37 +254,34 @@ export default async function LeadsPage({
                       ) : (
                         <span className="faint">Not named on website</span>
                       )}
+                      <div className="cell-sub">
+                        <Match level={matchLevel(r.confidence, !!r.owner_name)} />
+                      </div>
                     </td>
-                    <td>
+                    <td className="col-reach">
                       {r.email ? (
                         <>
                           <div className="mono">{r.email}</div>
-                          <div className="cell-sub" style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                          <div className="cell-sub" style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
                             <EmailBadge status={r.email_status} />
                             <span>{r.email_is_owner ? "Owner's" : "Company"} · {ORIGIN_LABEL[r.email_origin ?? ""] ?? r.email_origin}</span>
                           </div>
                         </>
                       ) : (
-                        <span className="faint">None found</span>
+                        <span className="faint">No email found</span>
                       )}
+                      {r.phone && <div className="cell-sub nowrap">{r.phone}</div>}
                     </td>
-                    <td className="nowrap">{r.phone ?? <span className="faint">–</span>}</td>
-                    <td>
-                      <Match level={matchLevel(r.confidence, !!r.owner_name)} />
-                    </td>
-                    <td>
+                    <td className="nowrap">
                       {r.draft_status ? (
                         <Link href={`/company/${r.id}#draft`}>
                           <Badge tone={DRAFT_TONE[r.draft_status] ?? "gray"}>{DRAFT_LABEL[r.draft_status]}</Badge>
                         </Link>
                       ) : (
                         <span className="faint" title="Drafts are written when Foreman is confident about the owner and has their email">
-                          –
+                          No draft
                         </span>
                       )}
-                    </td>
-                    <td className="faint">
-                      <IconChevronRight />
                     </td>
                   </RowLink>
                 ))}

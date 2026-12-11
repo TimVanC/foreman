@@ -199,7 +199,9 @@ table.data tbody tr:last-child td { border-bottom: none; }
 table.data tbody tr.row-link { cursor: pointer; }
 table.data tbody tr:hover td { background: var(--hover); }
 table.data td.top { vertical-align: top; }
-table.data td.col-company { min-width: 220px; }
+table.data td.col-company { min-width: 180px; }
+table.data td.col-reach .mono { overflow-wrap: anywhere; }
+.leads-table table.data td { padding-left: 14px; padding-right: 14px; }
 .cell-title { font-weight: 600; color: var(--ink); }
 .cell-title:hover { color: var(--brand); }
 .cell-sub { color: var(--muted); font-size: 12.5px; margin-top: 2px; }

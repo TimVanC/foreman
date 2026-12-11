@@ -122,8 +122,10 @@ export async function allLeads(f: Filters): Promise<Lead[]> {
        AND (${f.county || null}::text IS NULL OR c.county = ${f.county || null})
      ORDER BY (p.id IS NULL), p.decision_maker_score DESC NULLS LAST, c.name
   `) as Lead[];
+  // A lead that has been emailed leaves this list; it lives on the Sent page from then on.
   return rows.filter(
     (r) =>
+      r.draft_status !== "sent" &&
       (r.confidence ?? 0) >= f.minConfidence &&
       (!f.verifiedOnly || r.email_status === "valid") &&
       (!f.ownerOnly || !!r.owner_name) &&
