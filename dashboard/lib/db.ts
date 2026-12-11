@@ -18,7 +18,19 @@ export type Filters = {
   minConfidence: number;
   verifiedOnly: boolean;
   ownerOnly: boolean;
+  /** Email check result to show: a verification status, "none" for no email, or "" for all. */
+  email: string;
 };
+
+/** The email filter's choices on the Leads page, in the order shown. */
+export const EMAIL_FILTERS: { value: string; label: string }[] = [
+  { value: "valid", label: "Verified" },
+  { value: "unverifiable", label: "Can't confirm" },
+  { value: "risky", label: "Risky" },
+  { value: "unknown", label: "Not checked" },
+  { value: "invalid", label: "Invalid" },
+  { value: "none", label: "No email found" },
+];
 
 export function parseFilters(sp: Record<string, string | string[] | undefined>): Filters {
   const one = (k: string) => {
@@ -37,6 +49,7 @@ export function parseFilters(sp: Record<string, string | string[] | undefined>):
     minConfidence: Number.isFinite(min) ? Math.min(1, Math.max(0, min)) : 0,
     verifiedOnly: one("verified") === "1",
     ownerOnly: one("owner") === "1",
+    email: EMAIL_FILTERS.some((e) => e.value === one("email")) ? one("email") : "",
   };
 }
 
@@ -51,6 +64,7 @@ export function filterQuery(f: Filters, over: Partial<Filters> = {}): string {
   if (g.minConfidence) p.set("min", String(g.minConfidence));
   if (g.verifiedOnly) p.set("verified", "1");
   if (g.ownerOnly) p.set("owner", "1");
+  if (g.email) p.set("email", g.email);
   if (g.page > 1) p.set("page", String(g.page));
   return p.toString();
 }
@@ -112,7 +126,8 @@ export async function allLeads(f: Filters): Promise<Lead[]> {
     (r) =>
       (r.confidence ?? 0) >= f.minConfidence &&
       (!f.verifiedOnly || r.email_status === "valid") &&
-      (!f.ownerOnly || !!r.owner_name),
+      (!f.ownerOnly || !!r.owner_name) &&
+      (!f.email || (f.email === "none" ? !r.email : !!r.email && (r.email_status ?? "unknown") === f.email)),
   );
 }
 

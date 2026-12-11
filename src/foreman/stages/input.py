@@ -126,8 +126,13 @@ def upsert_company(conn: Conn, c: CompanyIn) -> tuple[int, bool]:
 def ingest(conn: Conn, companies: list[CompanyIn]) -> IngestStats:
     stats = IngestStats()
     seen: set[str] = set()
+    blocked = [r["domain"] for r in conn.execute("SELECT domain FROM blocked_domains").fetchall()]
     for c in companies:
         domain = c.domain
+        # Never-email list (migration 011): such a company isn't even researched.
+        if any(domain == b or domain.endswith("." + b) for b in blocked):
+            stats.skipped += 1
+            continue
         if not is_company_domain(domain) or domain in seen:
             stats.skipped += 1
             continue

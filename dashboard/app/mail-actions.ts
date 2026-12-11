@@ -17,6 +17,31 @@ async function currentUser(): Promise<string> {
   return user;
 }
 
+/**
+ * The blocked domain an address or website falls under, if any (Settings → Domains). Sending
+ * stops when the list can't be read: an email that should never go out must not slip through.
+ */
+async function blockedDomain(...values: (string | null | undefined)[]): Promise<string | null> {
+  for (const value of values) {
+    const host = (value ?? "").trim().toLowerCase().split("@").pop() ?? "";
+    if (!host) continue;
+    const [hit] = (await sql`
+      SELECT domain FROM blocked_domains
+       WHERE ${host} = domain OR ${host} LIKE '%.' || domain LIMIT 1`) as { domain: string }[];
+    if (hit) return hit.domain;
+  }
+  return null;
+}
+
+async function refusal(...values: (string | null | undefined)[]): Promise<string | null> {
+  try {
+    const domain = await blockedDomain(...values);
+    return domain ? `${domain} is on the never-email list. Foreman won't send this.` : null;
+  } catch {
+    return "Couldn't check the never-email list, so nothing was sent. Try again in a few minutes.";
+  }
+}
+
 type DraftRow = {
   id: number;
   company_id: number;
@@ -27,6 +52,7 @@ type DraftRow = {
   to_email: string | null;
   sent_at: string | null;
   best_email: string | null;
+  company_domain: string | null;
 };
 
 const TRANSITIONS: Record<string, string[]> = {
@@ -54,7 +80,8 @@ export async function updateDraft(_prev: FormState, formData: FormData): Promise
   const [d] = (await sql`
     SELECT d.id, d.company_id, d.status, d.subject, d.body, d.signature, d.to_email, d.sent_at,
            (SELECT value FROM contacts c WHERE c.company_id = d.company_id AND c.type = 'email'
-               AND c.is_best AND NOT c.suppressed LIMIT 1) AS best_email
+               AND c.is_best AND NOT c.suppressed LIMIT 1) AS best_email,
+           (SELECT domain FROM companies co WHERE co.id = d.company_id) AS company_domain
       FROM drafts d WHERE d.id = ${id}`) as DraftRow[];
   if (!d) return { error: "This draft no longer exists." };
   if (d.status === "sent" || d.sent_at) return { error: "This email was already sent." };
@@ -98,6 +125,8 @@ export async function updateDraft(_prev: FormState, formData: FormData): Promise
   const recipient = to || d.best_email;
   if (!recipient) return { error: "Add an email address in the To field." };
   if (!sender) return { error: "Connect your Zoho Mail mailbox in Settings first." };
+  const blocked = await refusal(recipient, d.company_domain);
+  if (blocked) return { error: blocked };
 
   const [suppressed] = await sql`
     SELECT 1 FROM contacts WHERE lower(value) = lower(${recipient}) AND suppressed LIMIT 1`;
@@ -223,6 +252,8 @@ export async function sendTestEmail(_prev: FormState, formData: FormData): Promi
   if (!EMAIL.test(to)) return { error: "Enter the email address to send the test to." };
   const sender = await senderFor(user);
   if (!sender) return { error: "Connect your Zoho Mail mailbox first." };
+  const blocked = await refusal(to);
+  if (blocked) return { error: blocked };
   const signature = sender.signature?.trim() || pitch(await readSettings())?.signature || null;
   const body = `This is a test email from Foreman, sent from ${sender.from_address}.\n\nIf it reached your inbox, the mailbox is connected and the address is working.\n`;
   try {

@@ -14,6 +14,10 @@ export default async function DomainsPage() {
       () => [],
     ),
   ])) as [Mailbox[], { enabled: boolean; from_address: string | null }[]];
+  const blocked = (await sql`SELECT domain, reason FROM blocked_domains ORDER BY domain`.catch(() => [])) as {
+    domain: string;
+    reason: string | null;
+  }[];
   const autoFrom = auto[0]?.enabled ? auto[0].from_address : null;
   const onDomain = (d: string) => mailboxes.filter((m) => m.from_address.toLowerCase().endsWith(`@${d}`));
   const elsewhere = mailboxes.filter((m) => !DOMAINS.some((d) => m.from_address.toLowerCase().endsWith(`@${d.domain}`)));
@@ -104,6 +108,31 @@ export default async function DomainsPage() {
               <li key={r}>{r}</li>
             ))}
           </ul>
+        </div>
+      </section>
+
+      <section className="card">
+        <div className="card-head">
+          <div>
+            <h2>Never email</h2>
+            <p>
+              Foreman never researches a company on these domains and never sends to an address on them, by hand,
+              automatically or as a test. Subdomains are covered too.
+            </p>
+          </div>
+        </div>
+        <div className="card-body">
+          {blocked.length === 0 ? (
+            <p className="muted" style={{ margin: 0 }}>No domains are blocked.</p>
+          ) : (
+            <ul className="settings-steps" style={{ margin: 0 }}>
+              {blocked.map((b) => (
+                <li key={b.domain}>
+                  <code className="hint-code">{b.domain}</code>
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       </section>
     </>

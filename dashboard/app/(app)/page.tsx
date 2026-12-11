@@ -17,6 +17,7 @@ import {
   DRAFT_LABEL,
   DRAFT_TONE,
   filterQuery,
+  EMAIL_FILTERS,
   inView,
   matchLevel,
   ORIGIN_LABEL,
@@ -158,7 +159,7 @@ export default async function LeadsPage({
           ))}
         </div>
         <Suspense>
-          <LeadFilters trades={o.trades} counties={o.counties} />
+          <LeadFilters trades={o.trades} counties={o.counties} emails={EMAIL_FILTERS} />
         </Suspense>
 
         {shown.length === 0 ? (

@@ -5,7 +5,15 @@ import { useEffect, useState } from "react";
 import { IconSearch, IconX } from "./icons";
 
 /** Search box and dropdowns that update the URL as you type or pick. */
-export function LeadFilters({ trades, counties }: { trades: string[]; counties: string[] }) {
+export function LeadFilters({
+  trades,
+  counties,
+  emails,
+}: {
+  trades: string[];
+  counties: string[];
+  emails: { value: string; label: string }[];
+}) {
   const router = useRouter();
   const path = usePathname();
   const params = useSearchParams();
@@ -29,7 +37,7 @@ export function LeadFilters({ trades, counties }: { trades: string[]; counties: 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [q]);
 
-  const active = !!(params.get("q") || params.get("trade") || params.get("county"));
+  const active = !!(params.get("q") || params.get("trade") || params.get("county") || params.get("email"));
   return (
     <div className="toolbar">
       <div className="input-icon">
@@ -51,8 +59,17 @@ export function LeadFilters({ trades, counties }: { trades: string[]; counties: 
           <option key={c}>{c}</option>
         ))}
       </select>
+      <select className="select" value={params.get("email") ?? ""} onChange={(e) => update({ email: e.target.value })}
+        aria-label="Email check">
+        <option value="">Any email status</option>
+        {emails.map((s) => (
+          <option key={s.value} value={s.value}>
+            {s.label}
+          </option>
+        ))}
+      </select>
       {active && (
-        <button className="btn ghost sm" type="button" onClick={() => { setQ(""); update({ q: "", trade: "", county: "" }); }}>
+        <button className="btn ghost sm" type="button" onClick={() => { setQ(""); update({ q: "", trade: "", county: "", email: "" }); }}>
           <IconX size={14} /> Clear
         </button>
       )}

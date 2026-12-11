@@ -245,3 +245,15 @@ def test_no_secret_on_this_worker_sends_nothing(conn, monkeypatch):
     stats = send.run(conn, now=lambda: FRIDAY_10AM)
     assert stats.sent == 0 and "MAIL_SECRET" in stats.stopped
     assert conn.execute("SELECT last_run_at FROM auto_send").fetchone()["last_run_at"] is None
+
+
+def test_blocked_domains_are_never_queued_or_ingested(conn):
+    long_ago = datetime(2020, 1, 1, tzinfo=UTC)
+    draft_id = lead(conn, 1)
+    assert [q["draft_id"] for q in send.queue(conn, long_ago)] == [draft_id]
+    conn.execute("INSERT INTO blocked_domains (domain) VALUES ('shop1.test')")
+    assert send.queue(conn, long_ago) == []
+    assert conn.execute("SELECT is_blocked_domain('Bob@Mail.RSEEnergyGroup.com') AS b"
+                        ).fetchone()["b"] is True
+    stats = ingest(conn, [CompanyIn(website="https://www.rseenergygroup.com/", name="RSE")])
+    assert stats.inserted == 0 and stats.skipped == 1
