@@ -58,9 +58,18 @@ def day_start(cfg: dict[str, Any], now: datetime) -> datetime:
 def _state(conn: Conn) -> dict[str, Any] | None:
     return conn.execute(
         """SELECT a.*, s.data_center, s.from_address, s.account_id, s.client_id,
-                  s.client_secret_enc, s.refresh_token_enc
+                  s.client_secret_enc, s.refresh_token_enc, s.signature
              FROM auto_send a LEFT JOIN mail_senders s ON s.username = a.username"""
     ).fetchone()
+
+
+def signature_for(draft_signature: str | None, sender: dict[str, Any]) -> str | None:
+    """The signature an email goes out with. A draft whose body was hand-edited stores no
+    signature (the edited text has its own), and keeps it that way. Otherwise the sending
+    mailbox's own signature wins over the default from The pitch."""
+    if draft_signature is None:
+        return None
+    return (sender.get("signature") or "").strip() or draft_signature
 
 
 def _why_not(cfg: dict[str, Any] | None) -> str:
@@ -178,8 +187,9 @@ def _send_one(conn: Conn, mailer: Mailer, cfg: dict[str, Any], item: dict[str, A
     conn.commit()
     if d is None:
         return True  # no longer eligible; look for the next one
+    signature = signature_for(d["signature"], cfg)
     try:
-        message_id = mailer.send(cfg, to, d["subject"], full_body(d["body"], d["signature"]))
+        message_id = mailer.send(cfg, to, d["subject"], full_body(d["body"], signature))
     except Exception as exc:
         conn.rollback()
         _failed(conn, exc, draft_id, to, item["domain"])
@@ -187,8 +197,9 @@ def _send_one(conn: Conn, mailer: Mailer, cfg: dict[str, Any], item: dict[str, A
         return False
     conn.execute(
         "UPDATE drafts SET status='sent', sent_at=now(), sent_by=%s, sent_from=%s, sent_to=%s,"
-        " provider_message_id=%s, sent_auto=true, sending_at=NULL, updated_at=now() WHERE id=%s",
-        (cfg["username"], cfg["from_address"], to, message_id, draft_id))
+        " provider_message_id=%s, signature=%s, sent_auto=true, sending_at=NULL, updated_at=now()"
+        " WHERE id=%s",
+        (cfg["username"], cfg["from_address"], to, message_id, signature, draft_id))
     conn.commit()
     stats.sent += 1
     log.info("sent draft %s to %s (%s)", draft_id, to, item["domain"])

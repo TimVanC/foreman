@@ -3,16 +3,18 @@ import Link from "next/link";
 import { disconnectZoho } from "@/app/mail-actions";
 import { AutoSendForm } from "@/components/auto-send-form";
 import { IconCheck } from "@/components/icons";
-import { SendingLimitsForm } from "@/components/settings-forms";
+import { SendingLimitsForm, SignatureForm } from "@/components/settings-forms";
 import { ZohoConnectForm } from "@/components/zoho-connect-form";
 import { autoSend, sendingHours } from "@/lib/auto-send";
+import { pitch, readSettings } from "@/lib/settings";
 import { DATA_CENTERS, SCOPES, senderFor } from "@/lib/zoho";
 
 export const dynamic = "force-dynamic";
 
 export default async function SettingsPage() {
   const user = (await headers()).get("x-foreman-user") ?? "";
-  const [sender, auto] = await Promise.all([user ? senderFor(user) : null, autoSend()]);
+  const [sender, auto, settings] = await Promise.all([user ? senderFor(user) : null, autoSend(), readSettings()]);
+  const defaultSignature = pitch(settings)?.signature ?? "";
   const autoState = !auto?.enabled ? "off" : auto.paused_reason ? "paused" : "on";
   const centers = Object.entries(DATA_CENTERS).map(([value, c]) => ({ value, label: c.label }));
 
@@ -24,7 +26,7 @@ export default async function SettingsPage() {
             <h2>Your mailbox</h2>
             <p>
               Connect your Zoho Mail mailbox to send drafts with one click. Emails go out from that address, and replies
-              come back to it as usual. Each person connects their own; for outreach, connect the sending domain&apos;s
+              come back to it as usual. Each person connects their own and sets their own signature; for outreach, connect the sending domain&apos;s
               mailbox (see <Link href="/settings/domains">Domains</Link>).
             </p>
           </div>
@@ -46,6 +48,7 @@ export default async function SettingsPage() {
               <p className="muted" style={{ fontSize: 13, marginTop: 14, marginBottom: 0 }}>
                 To also cut off access on Zoho&apos;s side, delete the Self Client at api-console.zoho.com.
               </p>
+              <SignatureForm signature={sender.signature ?? ""} fallback={defaultSignature} />
             </>
           ) : (
             <>

@@ -15,6 +15,8 @@ type Props = {
   body: string;
   /** The signed-in user's connected Zoho address, or null. */
   sendFrom: string | null;
+  /** The signed-in user has a mailbox but no signature of their own: the default one is shown. */
+  defaultSignature?: boolean;
   sendError: string | null;
 };
 
@@ -142,7 +144,15 @@ export function DraftEditor(p: Props) {
         ))}
         <span className="muted draft-hint">
           {canSend && p.sendFrom ? (
-            <>Sends from {p.sendFrom}</>
+            <>
+              Sends from {p.sendFrom}
+              {p.defaultSignature && (
+                <>
+                  {" "}
+                  with the default signature. <Link href="/settings">Set your own</Link>
+                </>
+              )}
+            </>
           ) : canSend ? (
             <>
               To send from Foreman, <Link href="/settings">connect Zoho Mail</Link>

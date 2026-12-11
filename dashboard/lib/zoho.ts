@@ -25,7 +25,19 @@ export type Sender = {
   client_secret_enc: string;
   refresh_token_enc: string;
   connected_at: string;
+  /** The mailbox's own signature; null means use the default from The pitch. */
+  signature?: string | null;
 };
+
+/**
+ * The signature an email goes out with (matches signature_for in the worker). A hand-edited
+ * draft stores no signature, since the edited text carries its own. Otherwise the sending
+ * mailbox's own signature wins over the default stored on the draft.
+ */
+export function signatureFor(draftSignature: string | null, sender: Sender | null): string | null {
+  if (draftSignature === null) return null;
+  return sender?.signature?.trim() || draftSignature;
+}
 
 export class MailError extends Error {}
 

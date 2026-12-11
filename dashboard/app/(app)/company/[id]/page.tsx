@@ -8,7 +8,7 @@ import { DraftEditor } from "@/components/draft-editor";
 import { IconArrowLeft, IconExternal, IconGlobe, IconMapPin, IconMail, IconPhone, IconWrench } from "@/components/icons";
 import { DRAFT_LABEL, DRAFT_TONE, fullBody, matchLevel, ORIGIN_LABEL, sql } from "@/lib/db";
 import { draftAuto } from "@/lib/auto-send";
-import { senderFor } from "@/lib/zoho";
+import { senderFor, signatureFor } from "@/lib/zoho";
 
 export const dynamic = "force-dynamic";
 
@@ -257,8 +257,9 @@ export default async function CompanyPage({ params }: { params: Promise<{ id: st
                       recipientName={primary?.full_name ?? null}
                       to={draft.to_email ?? bestEmail?.value ?? ""}
                       subject={draft.subject}
-                      body={fullBody(draft.body, draft.signature)}
+                      body={fullBody(draft.body, signatureFor(draft.signature, sender))}
                       sendFrom={sender?.from_address ?? null}
+                      defaultSignature={Boolean(sender && draft.signature !== null && !sender.signature?.trim())}
                       sendError={draft.send_error}
                     />
                   )}

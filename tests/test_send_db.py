@@ -121,6 +121,20 @@ def test_sends_validated_drafts_to_verified_emails_only(conn):
     assert stats.sent == 0 and len(mailer.sent) == 1 and status(conn, dupe) == "draft"
 
 
+def test_sends_with_the_mailbox_signature(conn):
+    lead(conn, 1)
+    edited = lead(conn, 2)
+    conn.execute("UPDATE drafts SET body='Hi Mike,\nJoe', signature=NULL WHERE id=%s", (edited,))
+    turn_on(conn)
+    conn.execute("UPDATE mail_senders SET signature='Joe C.' WHERE username='joe'")
+    conn.commit()
+    mailer = FakeMailer()
+    go(conn, mailer, max_sends=10)
+    assert sorted(t for _, _, t in mailer.sent) == ["Hi Mike,\nJoe", "Hi Mike,\nJoe C."]
+    sigs = {r["signature"] for r in conn.execute("SELECT signature FROM drafts")}
+    assert sigs == {"Joe C.", None}  # stored as sent
+
+
 def test_daily_cap_counts_everything_sent_from_the_mailbox_today(conn):
     first, second, third = lead(conn, 1), lead(conn, 2), lead(conn, 3)
     turn_on(conn, daily_cap=2, gap_seconds=30)

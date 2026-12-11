@@ -60,10 +60,13 @@ the server accepts everything, so it can't be confirmed), `risky`, `unknown`, `i
 - **Company page**: who to contact, the email draft (edit, approve/reject, send from your
   Zoho Mail mailbox), the facts it used, every person and contact with sources, and suppress.
 - **Settings** (everyone who can sign in is an admin; every change is logged):
-  - **Email:** connect your Zoho Mail mailbox, the automatic-sending switch, and its limits.
+  - **Email:** connect your Zoho Mail mailbox and set your own signature, the
+    automatic-sending switch, and its limits. Anyone who signs in can send from their own
+    mailbox; each email goes out with the sending mailbox's signature (the default from The
+    pitch if it has none), unless the body was edited by hand.
   - **Domains:** what `vanhaus.dev`, `getvanhaus.com` and `vanhaushq.com` are each for, and
     which connected mailbox is on which (`dashboard/lib/domains.ts`).
-  - **The pitch:** sender, offer, the ask, signature, email length, banned phrases.
+  - **The pitch:** sender, offer, the ask, default signature, email length, banned phrases.
   - **API keys & spend:** the four API keys and the monthly spend caps.
 
 It reads the same Neon database through a limited role (`foreman_dashboard`: read, add

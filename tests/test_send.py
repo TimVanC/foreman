@@ -9,7 +9,7 @@ import httpx
 import pytest
 
 from foreman.clients.zoho import MailError, MailRejected, MailUnknown, ZohoMail, open_sealed
-from foreman.stages.send import day_start, in_window
+from foreman.stages.send import day_start, in_window, signature_for
 
 CFG = {"timezone": "America/New_York", "start_hour": 9, "end_hour": 17, "weekdays_only": True}
 
@@ -110,3 +110,10 @@ def test_failures_say_whether_anything_could_have_been_sent():
 
     with pytest.raises(MailUnknown):
         _mail(timeout).send(SENDER, "a@b.test", "s", "b")
+
+
+def test_mailbox_signature_replaces_the_default_unless_the_body_was_edited():
+    assert signature_for("Joe\nVanHaus", {"signature": "Tim\nFounder"}) == "Tim\nFounder"
+    assert signature_for("Joe\nVanHaus", {"signature": None}) == "Joe\nVanHaus"
+    assert signature_for("Joe\nVanHaus", {"signature": "  "}) == "Joe\nVanHaus"
+    assert signature_for(None, {"signature": "Tim"}) is None  # hand-edited body keeps its own

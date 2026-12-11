@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
 import { fullBody, sql } from "@/lib/db";
-import { connect, DATA_CENTERS, MailError, seal, send, senderFor } from "@/lib/zoho";
+import { connect, DATA_CENTERS, MailError, seal, send, senderFor, signatureFor } from "@/lib/zoho";
 
 export type FormState = { ok?: string; error?: string; at?: number };
 
@@ -60,8 +60,10 @@ export async function updateDraft(_prev: FormState, formData: FormData): Promise
   if (!text) return { error: "The email body is empty." };
   if (to && !EMAIL.test(to)) return { error: `"${to}" doesn't look like an email address.` };
 
-  // Save edits (only what actually changed).
-  const original = fullBody(d.body, d.signature);
+  // Save edits (only what actually changed). The editor showed the draft with the signed-in
+  // user's own signature, so compare against that.
+  const sender = await senderFor(user);
+  const original = fullBody(d.body, signatureFor(d.signature, sender));
   const bodyChanged = text !== original;
   const toOverride = to && to.toLowerCase() !== (d.best_email ?? "").toLowerCase() ? to : null;
   const changed = bodyChanged || subject !== d.subject || toOverride !== (d.to_email ?? null);
@@ -93,7 +95,6 @@ export async function updateDraft(_prev: FormState, formData: FormData): Promise
   }
   const recipient = to || d.best_email;
   if (!recipient) return { error: "Add an email address in the To field." };
-  const sender = await senderFor(user);
   if (!sender) return { error: "Connect your Zoho Mail mailbox in Settings first." };
 
   const [suppressed] = await sql`
@@ -117,9 +118,11 @@ export async function updateDraft(_prev: FormState, formData: FormData): Promise
 
   const [fresh] = (await sql`SELECT subject, body, signature FROM drafts WHERE id = ${id}`) as DraftRow[];
   try {
-    const messageId = await send(sender, recipient, fresh.subject, fullBody(fresh.body, fresh.signature));
+    const signature = signatureFor(fresh.signature, sender);
+    const messageId = await send(sender, recipient, fresh.subject, fullBody(fresh.body, signature));
+    // Keep the signature it actually went out with, so the sent copy shows what was sent.
     await sql`
-      UPDATE drafts SET status = 'sent', sent_at = now(), sent_by = ${user}, sent_from = ${sender.from_address},
+      UPDATE drafts SET status = 'sent', sent_at = now(), signature = ${signature}, sent_by = ${user}, sent_from = ${sender.from_address},
              sent_to = ${recipient}, provider_message_id = ${messageId}, sending_at = NULL, updated_at = now()
        WHERE id = ${id}`;
   } catch (e) {
@@ -159,6 +162,23 @@ export async function connectZoho(_prev: FormState, formData: FormData): Promise
   }
   revalidatePath("/settings");
   return { ok: "Zoho Mail connected.", at: Date.now() };
+}
+
+/** Settings: the signed-in user's own signature for emails sent from their mailbox. */
+export async function saveSignature(_prev: FormState, formData: FormData): Promise<FormState> {
+  const user = await currentUser();
+  const text = String(formData.get("signature") ?? "").replace(/\r\n/g, "\n").trim();
+  if (text.length > 600) return { error: "Keep the signature under 600 characters." };
+  let rows: unknown[];
+  try {
+    rows = await sql`
+      UPDATE mail_senders SET signature = ${text || null} WHERE username = ${user} RETURNING username`;
+  } catch {
+    return { error: "Couldn't save the signature. Has the worker updated the database yet?" };
+  }
+  if (rows.length === 0) return { error: "Connect your Zoho Mail mailbox first." };
+  revalidatePath("/", "layout");
+  return { ok: text ? "Signature saved." : "Signature cleared; emails use the default from The pitch.", at: Date.now() };
 }
 
 export async function disconnectZoho() {

@@ -8,6 +8,7 @@ import {
   saveSendingLimits,
   type SettingsState,
 } from "@/app/settings-actions";
+import { saveSignature } from "@/app/mail-actions";
 import { hourLabel, TIMEZONES } from "@/lib/sending-hours";
 import { IconCheck } from "./icons";
 
@@ -145,9 +146,10 @@ export function PitchForm({ pitch }: { pitch: PitchValues }) {
         <input name="call_to_action" className="input" defaultValue={pitch.call_to_action} required />
       </label>
       <label>
-        Signature
+        Default signature
         <span className="field-help">
-          Added under every email exactly as written, plain text. US law (CAN-SPAM) requires a postal address and a way to
+          Added under every email exactly as written, plain text, unless the sending mailbox has its own signature
+          (Settings → Email). US law (CAN-SPAM) requires a postal address and a way to
           opt out, such as &quot;Reply &apos;no thanks&apos; and I won&apos;t email again.&quot;
         </span>
         <textarea name="signature" className="textarea" defaultValue={pitch.signature} rows={5} required />
@@ -249,6 +251,36 @@ export function SendingLimitsForm({ limits }: { limits: Limits }) {
       <div>
         <button className="btn secondary" type="submit" disabled={pending}>
           {pending ? "Saving…" : "Save limits"}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+/** The signed-in user's own signature, used for every email sent from their mailbox. */
+export function SignatureForm({ signature, fallback }: { signature: string; fallback: string }) {
+  const [state, action, pending] = useActionState<SettingsState, FormData>(saveSignature, {});
+  return (
+    <form action={action} className="form-grid" style={{ maxWidth: "none", marginTop: 20 }}>
+      <label>
+        Your signature
+        <span className="field-help">
+          Added under every email sent from your mailbox, by hand or automatically. Leave it empty to use the default
+          signature from The pitch. Include a postal address and a way to opt out.
+        </span>
+        <textarea
+          name="signature"
+          className="textarea"
+          defaultValue={signature}
+          placeholder={fallback}
+          rows={8}
+          maxLength={600}
+        />
+      </label>
+      <Result state={state} />
+      <div>
+        <button className="btn" type="submit" disabled={pending}>
+          {pending ? "Saving…" : "Save signature"}
         </button>
       </div>
     </form>
