@@ -155,7 +155,7 @@ export async function connectZoho(_prev: FormState, formData: FormData): Promise
     await sql`
       INSERT INTO mail_senders (username, data_center, from_address, display_name, account_id,
                                 client_id, client_secret_enc, refresh_token_enc)
-      VALUES (${user}, ${dc}, ${from}, ${c.displayName}, ${c.accountId},
+      VALUES (${user}, ${dc}, ${from}, ${before?.display_name ?? c.displayName}, ${c.accountId},
               ${clientId}, ${secretEnc}, ${refreshEnc})
       ON CONFLICT (username) DO UPDATE SET
         data_center = EXCLUDED.data_center, from_address = EXCLUDED.from_address,
@@ -186,22 +186,26 @@ export async function saveSignature(_prev: FormState, formData: FormData): Promi
   return { ok: text ? "Signature saved." : "Signature cleared; emails use the default from The pitch.", at: Date.now() };
 }
 
-/** Settings: which of the mailbox's own addresses (main or an alias) emails go out from. */
+/** Settings: the name and address emails go out from. The address is the mailbox's main one or an alias. */
 export async function saveFromAddress(_prev: FormState, formData: FormData): Promise<FormState> {
   const user = await currentUser();
   const chosen = String(formData.get("from") ?? "").trim().toLowerCase();
+  const name = String(formData.get("name") ?? "").replace(/["<>]/g, "").split(/\s+/).filter(Boolean).join(" ");
+  if (name.length > 80) return { error: "Keep the name under 80 characters." };
   const sender = await senderFor(user);
   if (!sender) return { error: "Connect your Zoho Mail mailbox first." };
-  try {
-    // Checked against Zoho, not the form: Zoho refuses an address the mailbox doesn't own.
-    const allowed = await sendAddresses(sender);
-    if (!allowed.includes(chosen)) return { error: `${chosen || "That address"} isn't an address of this mailbox in Zoho.` };
-  } catch (e) {
-    return { error: e instanceof MailError ? e.message : "Couldn't reach Zoho. Try again." };
+  if (chosen !== sender.from_address.toLowerCase()) {
+    try {
+      // Checked against Zoho, not the form: Zoho refuses an address the mailbox doesn't own.
+      const allowed = await sendAddresses(sender);
+      if (!allowed.includes(chosen)) return { error: `${chosen || "That address"} isn't an address of this mailbox in Zoho.` };
+    } catch (e) {
+      return { error: e instanceof MailError ? e.message : "Couldn't reach Zoho. Try again." };
+    }
   }
-  await sql`UPDATE mail_senders SET from_address = ${chosen} WHERE username = ${user}`;
+  await sql`UPDATE mail_senders SET from_address = ${chosen}, display_name = ${name || null} WHERE username = ${user}`;
   revalidatePath("/", "layout");
-  return { ok: `Emails now go out from ${chosen}.`, at: Date.now() };
+  return { ok: `Emails now go out from ${name ? `${name} <${chosen}>` : chosen}.`, at: Date.now() };
 }
 
 /**

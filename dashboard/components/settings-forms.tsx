@@ -287,10 +287,15 @@ export function SignatureForm({ signature, fallback }: { signature: string; fall
   );
 }
 
-export function FromAddressForm({ current, addresses }: { current: string; addresses: string[] }) {
+export function FromAddressForm({ current, addresses, name }: { current: string; addresses: string[]; name: string }) {
   const [state, action, pending] = useActionState<SettingsState, FormData>(saveFromAddress, {});
   return (
     <form action={action} className="form-grid" style={{ marginTop: 20 }}>
+      <label>
+        Your name
+        <span className="field-help">Shown to the recipient next to the address, like a normal email from you.</span>
+        <input name="name" className="input" defaultValue={name} maxLength={80} placeholder="First and last name" />
+      </label>
       <label>
         Send from
         <span className="field-help">
@@ -308,7 +313,7 @@ export function FromAddressForm({ current, addresses }: { current: string; addre
       <Result state={state} />
       <div>
         <button className="btn" type="submit" disabled={pending}>
-          {pending ? "Saving…" : "Save address"}
+          {pending ? "Saving…" : "Save name and address"}
         </button>
       </div>
     </form>

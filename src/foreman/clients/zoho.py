@@ -26,6 +26,14 @@ DATA_CENTERS: dict[str, tuple[str, str]] = {
 }
 
 
+def from_header(sender: dict[str, Any]) -> str:
+    """The From line: the sender's name with the address when a name is set, so the
+    recipient sees a person. Matches fromHeader in the dashboard."""
+    name = " ".join(str(sender.get("display_name") or "").replace('"', "").replace("<", "")
+                    .replace(">", "").split())
+    return f'"{name}" <{sender["from_address"]}>' if name else sender["from_address"]
+
+
 class MailError(RuntimeError):
     """Nothing was sent (credentials, network, Zoho unavailable)."""
 
@@ -96,7 +104,7 @@ class ZohoMail:
             resp = self.client.post(
                 url,
                 headers={"Authorization": f"Zoho-oauthtoken {token}", "Accept": "application/json"},
-                json={"fromAddress": sender["from_address"], "toAddress": to, "subject": subject,
+                json={"fromAddress": from_header(sender), "toAddress": to, "subject": subject,
                       "content": text, "mailFormat": "plaintext"},
             )
         except (httpx.ConnectError, httpx.ConnectTimeout) as exc:

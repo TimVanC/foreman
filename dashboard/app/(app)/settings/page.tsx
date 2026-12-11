@@ -51,9 +51,11 @@ export default async function SettingsPage() {
               <p className="muted" style={{ fontSize: 13, marginTop: 14, marginBottom: 0 }}>
                 To also cut off access on Zoho&apos;s side, delete the Self Client at api-console.zoho.com.
               </p>
-              {addresses.length > 1 && (
-                <FromAddressForm current={current} addresses={addresses.includes(current) ? addresses : [current, ...addresses]} />
-              )}
+              <FromAddressForm
+                current={current}
+                name={sender.display_name ?? ""}
+                addresses={addresses.includes(current) ? addresses : [current, ...addresses]}
+              />
               <SignatureForm signature={sender.signature ?? ""} fallback={defaultSignature} />
               <TestEmailForm />
             </>

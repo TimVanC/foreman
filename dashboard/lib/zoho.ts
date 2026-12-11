@@ -202,6 +202,12 @@ export async function senderFor(username: string): Promise<Sender | null> {
   return s ?? null;
 }
 
+/** The From line: the sender's name with the address when a name is set (matches from_header in the worker). */
+export function fromHeader(s: Pick<Sender, "from_address" | "display_name">): string {
+  const name = (s.display_name ?? "").replace(/["<>]/g, "").split(/\s+/).filter(Boolean).join(" ");
+  return name ? `"${name}" <${s.from_address}>` : s.from_address;
+}
+
 /** Send a plain-text email from the sender's own mailbox. Returns Zoho's message id if given. */
 export async function send(s: Sender, to: string, subject: string, text: string): Promise<string | null> {
   const access = await accessToken(s);
@@ -213,7 +219,7 @@ export async function send(s: Sender, to: string, subject: string, text: string)
       Accept: "application/json",
     },
     body: JSON.stringify({
-      fromAddress: s.from_address,
+      fromAddress: fromHeader(s),
       toAddress: to,
       subject,
       content: text,

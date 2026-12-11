@@ -117,3 +117,11 @@ def test_mailbox_signature_replaces_the_default_unless_the_body_was_edited():
     assert signature_for("Joe\nVanHaus", {"signature": None}) == "Joe\nVanHaus"
     assert signature_for("Joe\nVanHaus", {"signature": "  "}) == "Joe\nVanHaus"
     assert signature_for(None, {"signature": "Tim"}) is None  # hand-edited body keeps its own
+
+
+def test_from_line_carries_the_senders_name():
+    from foreman.clients.zoho import from_header
+
+    assert from_header({"from_address": "joe@vanhaus.test"}) == "joe@vanhaus.test"
+    assert from_header({"from_address": "joe@vanhaus.test", "display_name": ' Joe  "C" <x> '}) \
+        == '"Joe C x" <joe@vanhaus.test>'

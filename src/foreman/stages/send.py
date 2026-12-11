@@ -58,7 +58,7 @@ def day_start(cfg: dict[str, Any], now: datetime) -> datetime:
 def _state(conn: Conn) -> dict[str, Any] | None:
     return conn.execute(
         """SELECT a.*, s.data_center, s.from_address, s.account_id, s.client_id,
-                  s.client_secret_enc, s.refresh_token_enc, s.signature
+                  s.client_secret_enc, s.refresh_token_enc, s.signature, s.display_name
              FROM auto_send a LEFT JOIN mail_senders s ON s.username = a.username"""
     ).fetchone()
 
