@@ -9,11 +9,11 @@ export const dynamic = "force-dynamic";
 const LIMIT = 500;
 
 type SentRow = {
-  id: number;
+  id: string;
   company_id: number;
   company: string | null;
   domain: string | null;
-  subject: string;
+  subject: string | null;
   sent_to: string | null;
   /** Marked as sent by hand before Foreman could send; the time is when it was marked. */
   marked: boolean;
@@ -36,20 +36,31 @@ export default async function SentPage() {
   const user = (await headers()).get("x-foreman-user") ?? "";
   const [rows, [totals]] = (await Promise.all([
     sql`
-      SELECT d.id, d.company_id, c.name AS company, c.domain, d.subject, d.sent_to, d.sent_from,
-             coalesce(d.sent_at, d.updated_at) AS sent_at, d.sent_auto, (d.sent_at IS NULL) AS marked
-        FROM drafts d JOIN companies c ON c.id = d.company_id
-       WHERE (d.sent_at IS NOT NULL AND d.sent_to IS NOT NULL AND d.sent_by = ${user})
-          OR (d.status = 'sent' AND d.sent_at IS NULL)
-       ORDER BY coalesce(d.sent_at, d.updated_at) DESC LIMIT ${LIMIT}`,
+      SELECT * FROM (
+        SELECT 'd' || d.id AS id, d.company_id, c.name AS company, c.domain, d.subject, d.sent_to, d.sent_from,
+               coalesce(d.sent_at, d.updated_at) AS sent_at, d.sent_auto, (d.sent_at IS NULL) AS marked
+          FROM drafts d JOIN companies c ON c.id = d.company_id
+         WHERE (d.sent_at IS NOT NULL AND d.sent_to IS NOT NULL AND d.sent_by = ${user})
+            OR (d.status = 'sent' AND d.sent_at IS NULL)
+        UNION ALL
+        SELECT 'c' || c.id, c.id, c.name, c.domain, NULL, NULL, NULL, c.contacted_at, false, true
+          FROM companies c
+         WHERE c.contacted_at IS NOT NULL
+           AND NOT EXISTS (SELECT 1 FROM drafts s WHERE s.company_id = c.id AND s.status = 'sent')) x
+       ORDER BY sent_at DESC LIMIT ${LIMIT}`,
     sql`
       SELECT count(*)::int AS total,
-             count(*) FILTER (WHERE coalesce(sent_at, updated_at) >= date_trunc('day', now() AT TIME ZONE 'America/New_York')
-                                               AT TIME ZONE 'America/New_York')::int AS today,
-             count(*) FILTER (WHERE coalesce(sent_at, updated_at) >= now() - interval '7 days')::int AS week
-        FROM drafts
-       WHERE (sent_at IS NOT NULL AND sent_to IS NOT NULL AND sent_by = ${user})
-          OR (status = 'sent' AND sent_at IS NULL)`,
+             count(*) FILTER (WHERE at >= date_trunc('day', now() AT TIME ZONE 'America/New_York')
+                                         AT TIME ZONE 'America/New_York')::int AS today,
+             count(*) FILTER (WHERE at >= now() - interval '7 days')::int AS week
+        FROM (
+          SELECT coalesce(sent_at, updated_at) AS at FROM drafts
+           WHERE (sent_at IS NOT NULL AND sent_to IS NOT NULL AND sent_by = ${user})
+              OR (status = 'sent' AND sent_at IS NULL)
+          UNION ALL
+          SELECT c.contacted_at FROM companies c
+           WHERE c.contacted_at IS NOT NULL
+             AND NOT EXISTS (SELECT 1 FROM drafts s WHERE s.company_id = c.id AND s.status = 'sent')) x`,
   ])) as [SentRow[], Totals[]];
 
   return (
@@ -112,14 +123,14 @@ export default async function SentPage() {
                         <strong>{r.company || r.domain}</strong>
                         <div className="cell-sub">{r.sent_to ?? "Address not recorded"}</div>
                       </td>
-                      <td data-label="Subject">{r.subject}</td>
+                      <td data-label="Subject">{r.subject ?? <span className="faint">Contacted outside Foreman</span>}</td>
                       <td data-label="From">{r.sent_from ?? <span className="faint">Outside Foreman</span>}</td>
                       <td data-label="Sent">
                         {t.day}
                         <div className="cell-sub">
                           {t.time} ET ·{" "}
                           <Badge tone={r.sent_auto ? "info" : "gray"}>
-                            {r.marked ? "Marked sent" : r.sent_auto ? "Automatic" : "By hand"}
+                            {r.marked ? (r.subject ? "Marked sent" : "Already contacted") : r.sent_auto ? "Automatic" : "By hand"}
                           </Badge>
                         </div>
                       </td>

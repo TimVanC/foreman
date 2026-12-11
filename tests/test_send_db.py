@@ -295,3 +295,11 @@ def test_recheck_runs_once_when_asked_and_updates_the_queue(conn):
     assert row["recheck_done_at"]
     assert row["recheck_summary"].startswith("2 checked: 1 verified, 1 invalid")
     assert recheck.run(conn, verifier) is None  # done until someone asks again
+
+
+def test_a_lead_marked_as_contacted_is_never_queued(conn):
+    long_ago = datetime(2020, 1, 1, tzinfo=UTC)
+    lead(conn, 1)
+    assert len(send.queue(conn, long_ago)) == 1
+    conn.execute("UPDATE companies SET contacted_at = now(), contacted_by = 'joe'")
+    assert send.queue(conn, long_ago) == []

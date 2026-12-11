@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { headers } from "next/headers";
 import { notFound } from "next/navigation";
-import { suppressContact } from "@/app/actions";
+import { markContacted, suppressContact } from "@/app/actions";
 import { Badge, EmailBadge, Match } from "@/components/badges";
 import { CopyButton } from "@/components/copy-button";
 import { DraftEditor } from "@/components/draft-editor";
@@ -24,6 +24,8 @@ type Company = {
   error: string | null;
   email_provider: string | null;
   catch_all: boolean | null;
+  contacted_at: string | null;
+  contacted_by: string | null;
 };
 type Person = {
   id: number;
@@ -143,9 +145,24 @@ export default async function CompanyPage({ params }: { params: Promise<{ id: st
       <Link href="/" className="crumb">
         <IconArrowLeft size={14} /> All leads
       </Link>
+      {company.contacted_at && (
+        <div className="banner ok" style={{ marginBottom: 16 }}>
+          <span className="grow">
+            <strong>Already contacted.</strong> Marked{" "}
+            {new Date(company.contacted_at).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "America/New_York" })}
+            {company.contacted_by ? ` by ${company.contacted_by}` : ""}. Foreman won&apos;t email this lead automatically,
+            and it shows under Sent instead of Leads.
+          </span>
+          <form action={markContacted}>
+            <input type="hidden" name="companyId" value={company.id} />
+            <input type="hidden" name="undo" value="1" />
+            <button className="btn secondary sm" type="submit">Undo</button>
+          </form>
+        </div>
+      )}
       <div className="company-head">
         <div className="company-logo">{name.slice(0, 1).toUpperCase()}</div>
-        <div style={{ minWidth: 0 }}>
+        <div style={{ minWidth: 0, flex: 1 }}>
           <h1>{name}</h1>
           <div className="meta">
             <a href={website} target="_blank" rel="noreferrer">
@@ -163,6 +180,14 @@ export default async function CompanyPage({ params }: { params: Promise<{ id: st
             )}
           </div>
         </div>
+        {!company.contacted_at && (
+          <form action={markContacted} style={{ marginLeft: "auto", alignSelf: "center" }}>
+            <input type="hidden" name="companyId" value={company.id} />
+            <button className="btn secondary sm" type="submit" title="Already emailed or called this lead outside Foreman? Mark it so Foreman never emails it automatically.">
+              Mark as already contacted
+            </button>
+          </form>
+        )}
       </div>
 
       {company.status !== "done" && (

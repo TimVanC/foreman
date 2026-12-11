@@ -16,6 +16,19 @@ export async function suppressContact(formData: FormData) {
   revalidatePath("/company/[id]", "page");
 }
 
+/** Company page: this lead was already contacted outside Foreman (or undo that). */
+export async function markContacted(formData: FormData) {
+  const id = Number(formData.get("companyId"));
+  if (!Number.isInteger(id) || id <= 0) return;
+  const user = (await headers()).get("x-foreman-user") ?? null;
+  if (formData.get("undo") === "1") {
+    await sql`UPDATE companies SET contacted_at = NULL, contacted_by = NULL WHERE id = ${id}`;
+  } else {
+    await sql`UPDATE companies SET contacted_at = now(), contacted_by = ${user} WHERE id = ${id} AND contacted_at IS NULL`;
+  }
+  revalidatePath("/", "layout");
+}
+
 function domainOf(raw: string): string | null {
   let text = raw.trim();
   if (!text) return null;

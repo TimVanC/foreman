@@ -116,6 +116,7 @@ export async function allLeads(f: Filters): Promise<Lead[]> {
       LEFT JOIN contacts e ON e.company_id = c.id AND e.type = 'email' AND e.is_best AND NOT e.suppressed
       LEFT JOIN contacts ph ON ph.company_id = c.id AND ph.type = 'phone' AND ph.is_best AND NOT ph.suppressed
      WHERE c.status = 'done'
+       AND c.contacted_at IS NULL
        AND (${like}::text IS NULL OR c.name ILIKE ${like} OR c.domain ILIKE ${like}
             OR p.full_name ILIKE ${like})
        AND (${f.trade || null}::text IS NULL OR c.trade = ${f.trade || null})
