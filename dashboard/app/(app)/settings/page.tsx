@@ -3,17 +3,20 @@ import Link from "next/link";
 import { disconnectZoho } from "@/app/mail-actions";
 import { AutoSendForm } from "@/components/auto-send-form";
 import { IconCheck } from "@/components/icons";
-import { SendingLimitsForm, SignatureForm } from "@/components/settings-forms";
+import { FromAddressForm, SendingLimitsForm, SignatureForm, TestEmailForm } from "@/components/settings-forms";
 import { ZohoConnectForm } from "@/components/zoho-connect-form";
 import { autoSend, sendingHours } from "@/lib/auto-send";
 import { pitch, readSettings } from "@/lib/settings";
-import { DATA_CENTERS, SCOPES, senderFor } from "@/lib/zoho";
+import { DATA_CENTERS, SCOPES, sendAddresses, senderFor } from "@/lib/zoho";
 
 export const dynamic = "force-dynamic";
 
 export default async function SettingsPage() {
   const user = (await headers()).get("x-foreman-user") ?? "";
   const [sender, auto, settings] = await Promise.all([user ? senderFor(user) : null, autoSend(), readSettings()]);
+  // Aliases are read from Zoho when the page loads; if Zoho can't be reached, the choice is hidden.
+  const addresses = sender ? await sendAddresses(sender).catch(() => [] as string[]) : [];
+  const current = sender?.from_address.toLowerCase() ?? "";
   const defaultSignature = pitch(settings)?.signature ?? "";
   const autoState = !auto?.enabled ? "off" : auto.paused_reason ? "paused" : "on";
   const centers = Object.entries(DATA_CENTERS).map(([value, c]) => ({ value, label: c.label }));
@@ -48,7 +51,11 @@ export default async function SettingsPage() {
               <p className="muted" style={{ fontSize: 13, marginTop: 14, marginBottom: 0 }}>
                 To also cut off access on Zoho&apos;s side, delete the Self Client at api-console.zoho.com.
               </p>
+              {addresses.length > 1 && (
+                <FromAddressForm current={current} addresses={addresses.includes(current) ? addresses : [current, ...addresses]} />
+              )}
               <SignatureForm signature={sender.signature ?? ""} fallback={defaultSignature} />
+              <TestEmailForm />
             </>
           ) : (
             <>

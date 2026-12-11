@@ -8,7 +8,7 @@ import {
   saveSendingLimits,
   type SettingsState,
 } from "@/app/settings-actions";
-import { saveSignature } from "@/app/mail-actions";
+import { saveFromAddress, saveSignature, sendTestEmail } from "@/app/mail-actions";
 import { hourLabel, TIMEZONES } from "@/lib/sending-hours";
 import { IconCheck } from "./icons";
 
@@ -281,6 +281,56 @@ export function SignatureForm({ signature, fallback }: { signature: string; fall
       <div>
         <button className="btn" type="submit" disabled={pending}>
           {pending ? "Saving…" : "Save signature"}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+export function FromAddressForm({ current, addresses }: { current: string; addresses: string[] }) {
+  const [state, action, pending] = useActionState<SettingsState, FormData>(saveFromAddress, {});
+  return (
+    <form action={action} className="form-grid" style={{ marginTop: 20 }}>
+      <label>
+        Send from
+        <span className="field-help">
+          The mailbox&apos;s main address or one of its aliases in Zoho. Replies come back to the address you pick.
+          Cold outreach should go out from the sending domain, not the main one.
+        </span>
+        <select name="from" className="select" defaultValue={current} key={current}>
+          {addresses.map((a) => (
+            <option key={a} value={a}>
+              {a}
+            </option>
+          ))}
+        </select>
+      </label>
+      <Result state={state} />
+      <div>
+        <button className="btn" type="submit" disabled={pending}>
+          {pending ? "Saving…" : "Save address"}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+export function TestEmailForm() {
+  const [state, action, pending] = useActionState<SettingsState, FormData>(sendTestEmail, {});
+  return (
+    <form action={action} className="form-grid" style={{ marginTop: 20 }}>
+      <label>
+        Send a test email
+        <span className="field-help">
+          One plain email from this mailbox with its signature, to an address of your own. Use it to check the From
+          address and that it lands in the inbox.
+        </span>
+        <input name="to" type="email" className="input" placeholder="you@example.com" autoComplete="off" required />
+      </label>
+      <Result state={state} />
+      <div>
+        <button className="btn secondary" type="submit" disabled={pending}>
+          {pending ? "Sending…" : "Send test"}
         </button>
       </div>
     </form>

@@ -3,7 +3,8 @@
 import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
 import { fullBody, sql } from "@/lib/db";
-import { connect, DATA_CENTERS, MailError, seal, send, senderFor, signatureFor } from "@/lib/zoho";
+import { pitch, readSettings } from "@/lib/settings";
+import { connect, DATA_CENTERS, MailError, seal, send, sendAddresses, senderFor, signatureFor } from "@/lib/zoho";
 
 export type FormState = { ok?: string; error?: string; at?: number };
 
@@ -147,10 +148,14 @@ export async function connectZoho(_prev: FormState, formData: FormData): Promise
     const c = await connect(dc, clientId, clientSecret, code);
     const secretEnc = await seal(clientSecret);
     const refreshEnc = await seal(c.refreshToken);
+    // Reconnecting keeps the address already chosen to send from, if the mailbox still has it.
+    const before = await senderFor(user);
+    const kept = before?.from_address.toLowerCase();
+    const from = kept && c.addresses.includes(kept) ? kept : c.fromAddress;
     await sql`
       INSERT INTO mail_senders (username, data_center, from_address, display_name, account_id,
                                 client_id, client_secret_enc, refresh_token_enc)
-      VALUES (${user}, ${dc}, ${c.fromAddress}, ${c.displayName}, ${c.accountId},
+      VALUES (${user}, ${dc}, ${from}, ${c.displayName}, ${c.accountId},
               ${clientId}, ${secretEnc}, ${refreshEnc})
       ON CONFLICT (username) DO UPDATE SET
         data_center = EXCLUDED.data_center, from_address = EXCLUDED.from_address,
@@ -179,6 +184,44 @@ export async function saveSignature(_prev: FormState, formData: FormData): Promi
   if (rows.length === 0) return { error: "Connect your Zoho Mail mailbox first." };
   revalidatePath("/", "layout");
   return { ok: text ? "Signature saved." : "Signature cleared; emails use the default from The pitch.", at: Date.now() };
+}
+
+/** Settings: which of the mailbox's own addresses (main or an alias) emails go out from. */
+export async function saveFromAddress(_prev: FormState, formData: FormData): Promise<FormState> {
+  const user = await currentUser();
+  const chosen = String(formData.get("from") ?? "").trim().toLowerCase();
+  const sender = await senderFor(user);
+  if (!sender) return { error: "Connect your Zoho Mail mailbox first." };
+  try {
+    // Checked against Zoho, not the form: Zoho refuses an address the mailbox doesn't own.
+    const allowed = await sendAddresses(sender);
+    if (!allowed.includes(chosen)) return { error: `${chosen || "That address"} isn't an address of this mailbox in Zoho.` };
+  } catch (e) {
+    return { error: e instanceof MailError ? e.message : "Couldn't reach Zoho. Try again." };
+  }
+  await sql`UPDATE mail_senders SET from_address = ${chosen} WHERE username = ${user}`;
+  revalidatePath("/", "layout");
+  return { ok: `Emails now go out from ${chosen}.`, at: Date.now() };
+}
+
+/**
+ * Settings: send one plain test email from the connected mailbox, with the signature a real
+ * email would carry. For checking the From address, SPF/DKIM/DMARC and inbox placement.
+ */
+export async function sendTestEmail(_prev: FormState, formData: FormData): Promise<FormState> {
+  const user = await currentUser();
+  const to = String(formData.get("to") ?? "").trim();
+  if (!EMAIL.test(to)) return { error: "Enter the email address to send the test to." };
+  const sender = await senderFor(user);
+  if (!sender) return { error: "Connect your Zoho Mail mailbox first." };
+  const signature = sender.signature?.trim() || pitch(await readSettings())?.signature || null;
+  const body = `This is a test email from Foreman, sent from ${sender.from_address}.\n\nIf it reached your inbox, the mailbox is connected and the address is working.\n`;
+  try {
+    await send(sender, to, "Test email from Foreman", fullBody(body, signature));
+  } catch (e) {
+    return { error: e instanceof MailError ? e.message : "Couldn't reach Zoho Mail. Nothing was sent; try again." };
+  }
+  return { ok: `Test sent to ${to} from ${sender.from_address}.`, at: Date.now() };
 }
 
 export async function disconnectZoho() {

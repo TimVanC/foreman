@@ -116,26 +116,70 @@ export async function connect(dc: string, clientId: string, clientSecret: string
     code,
   });
   if (!t.refresh_token || !t.access_token) throw new MailError(explain(t.error));
+  const account = await mailbox(dc, t.access_token);
+  return {
+    accountId: account.accountId,
+    fromAddress: account.primary,
+    addresses: account.addresses,
+    displayName: account.displayName,
+    refreshToken: t.refresh_token,
+  };
+}
+
+type ZohoAccount = {
+  accountId: string;
+  primaryEmailAddress?: string;
+  mailboxAddress?: string;
+  displayName?: string;
+  type?: string;
+  emailAddress?: { mailId?: string; isConfirmed?: boolean }[];
+  sendMailDetails?: { fromAddress?: string }[];
+};
+
+/** Every address a Zoho account can send from: its main address first, then its aliases. */
+export function addressesOf(account: ZohoAccount): string[] {
+  const all = [
+    account.primaryEmailAddress,
+    account.mailboxAddress,
+    ...(account.emailAddress ?? []).filter((e) => e.isConfirmed !== false).map((e) => e.mailId),
+    ...(account.sendMailDetails ?? []).map((d) => d.fromAddress),
+  ];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const a of all) {
+    const address = (a ?? "").trim().toLowerCase();
+    if (address.includes("@") && !seen.has(address)) {
+      seen.add(address);
+      out.push(address);
+    }
+  }
+  return out;
+}
+
+async function mailbox(dc: string, access: string) {
   const res = await fetch(`${DATA_CENTERS[dc].mail}/api/accounts`, {
-    headers: { Authorization: `Zoho-oauthtoken ${t.access_token}`, Accept: "application/json" },
+    headers: { Authorization: `Zoho-oauthtoken ${access}`, Accept: "application/json" },
     cache: "no-store",
   });
-  const body = (await res.json().catch(() => ({}))) as {
-    data?: { accountId: string; primaryEmailAddress?: string; mailboxAddress?: string; displayName?: string; type?: string }[];
-  };
+  const body = (await res.json().catch(() => ({}))) as { data?: ZohoAccount[] };
   const account = (body.data ?? []).find((a) => a.type !== "IMAP_ACCOUNT" && a.accountId) ?? body.data?.[0];
-  const from = account?.primaryEmailAddress || account?.mailboxAddress;
-  if (!res.ok || !account || !from) {
+  const addresses = account ? addressesOf(account) : [];
+  if (!res.ok || !account || addresses.length === 0) {
     throw new MailError(
       `Connected to Zoho, but couldn't read the mailbox (HTTP ${res.status}). Make sure the code was created with the scopes ${SCOPES}.`,
     );
   }
   return {
     accountId: String(account.accountId),
-    fromAddress: from,
+    primary: addresses[0],
+    addresses,
     displayName: account.displayName ?? null,
-    refreshToken: t.refresh_token,
   };
+}
+
+/** The addresses a connected mailbox can send from, read live from Zoho: main address, then aliases. */
+export async function sendAddresses(s: Sender): Promise<string[]> {
+  return (await mailbox(s.data_center, await accessToken(s))).addresses;
 }
 
 async function accessToken(s: Sender): Promise<string> {
