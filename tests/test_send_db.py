@@ -257,3 +257,41 @@ def test_blocked_domains_are_never_queued_or_ingested(conn):
                         ).fetchone()["b"] is True
     stats = ingest(conn, [CompanyIn(website="https://www.rseenergygroup.com/", name="RSE")])
     assert stats.inserted == 0 and stats.skipped == 1
+
+
+class FakeVerifier:
+    def __init__(self, answers: dict[str, str]):
+        self.answers, self.seen = answers, []
+
+    def verify(self, email):
+        from foreman.clients.millionverifier import Verification, map_result
+
+        self.seen.append(email)
+        raw = self.answers.get(email, "ok")
+        if raw == "boom":
+            raise RuntimeError("timeout")
+        return Verification(email, map_result(raw), raw, raw == "catch_all")
+
+
+def test_recheck_runs_once_when_asked_and_updates_the_queue(conn):
+    from foreman.stages import recheck
+
+    long_ago = datetime(2020, 1, 1, tzinfo=UTC)
+    lead(conn, 1)
+    lead(conn, 2)
+    lead(conn, 3, verification="unverifiable")
+    emails = {t["domain"]: t["value"] for t in recheck.targets(conn)}
+    assert len(emails) == 3 and len(send.queue(conn, long_ago)) == 2
+    verifier = FakeVerifier({emails["shop1.test"]: "invalid", emails["shop3.test"]: "ok",
+                             emails["shop2.test"]: "boom"})
+    assert recheck.run(conn, verifier) is None and verifier.seen == []  # nobody asked
+
+    conn.execute("UPDATE auto_send SET recheck_requested_at = now()")
+    conn.commit()
+    stats = recheck.run(conn, verifier)
+    assert (stats.checked, stats.changed, stats.failed) == (2, 2, 1)
+    assert sorted(q["domain"] for q in send.queue(conn, long_ago)) == ["shop2.test", "shop3.test"]
+    row = conn.execute("SELECT recheck_done_at, recheck_summary FROM auto_send").fetchone()
+    assert row["recheck_done_at"]
+    assert row["recheck_summary"].startswith("2 checked: 1 verified, 1 invalid")
+    assert recheck.run(conn, verifier) is None  # done until someone asks again

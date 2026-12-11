@@ -1,7 +1,7 @@
 import { headers } from "next/headers";
 import Link from "next/link";
 import { disconnectZoho } from "@/app/mail-actions";
-import { AutoSendForm } from "@/components/auto-send-form";
+import { AutoSendForm, RecheckForm } from "@/components/auto-send-form";
 import { IconCheck } from "@/components/icons";
 import { FromAddressForm, SendingLimitsForm, SignatureForm, TestEmailForm } from "@/components/settings-forms";
 import { ZohoConnectForm } from "@/components/zoho-connect-form";
@@ -148,10 +148,12 @@ export default async function SettingsPage() {
                   limits below.
                 </li>
                 <li>
-                  Only drafts written after you turn it on.
-                  {autoState !== "off" && auto.older > 0
-                    ? ` ${auto.older} older ${auto.older === 1 ? "draft still waits" : "drafts still wait"} for you under Leads.`
-                    : " Older drafts stay yours to review."}
+                  {auto.include_existing && autoState !== "off"
+                    ? "Drafts written before you turned it on are included, oldest first."
+                    : "Only drafts written after you turn it on, unless you choose to include the existing ones."}
+                  {autoState !== "off" && !auto.include_existing && auto.older > 0
+                    ? ` ${auto.older} existing ${auto.older === 1 ? "lead qualifies and waits" : "leads qualify and wait"} for you.`
+                    : ""}
                 </li>
                 <li>Nobody is emailed twice, and suppressed addresses are never emailed.</li>
                 <li>If Zoho refuses an email or can&apos;t be reached, sending pauses until someone looks.</li>
@@ -162,7 +164,24 @@ export default async function SettingsPage() {
                   turns this on.
                 </p>
               )}
-              <AutoSendForm state={autoState} fromAddress={sender?.from_address ?? null} dailyCap={auto.daily_cap} />
+              <AutoSendForm
+                state={autoState}
+                fromAddress={sender?.from_address ?? null}
+                dailyCap={auto.daily_cap}
+                existing={autoState === "off" ? auto.eligible : auto.older}
+                includeExisting={auto.include_existing}
+              />
+              <h3 style={{ fontSize: 14, margin: "24px 0 6px" }}>Re-check existing leads</h3>
+              <p className="muted" style={{ fontSize: 13, margin: 0 }}>
+                Verifies again the email address of every lead that has an unsent draft, so leads found a while ago
+                are confirmed before anything goes out. Right now <strong>{auto.eligible}</strong>{" "}
+                {auto.eligible === 1 ? "lead passes" : "leads pass"} every check. The rest are under Leads: use the
+                email filter to review &quot;Can&apos;t confirm&quot;, &quot;Not checked&quot; and &quot;Invalid&quot;.
+                {auto.recheck_done_at && !auto.recheck_pending
+                  ? ` Last re-check ${new Date(auto.recheck_done_at).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: "America/New_York" })} ET: ${auto.recheck_summary ?? ""}`
+                  : ""}
+              </p>
+              <RecheckForm pending={auto.recheck_pending} />
             </>
           )}
         </div>

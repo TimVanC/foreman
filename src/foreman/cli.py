@@ -87,9 +87,21 @@ def run(
                       " queued companies wait for next month[/yellow]")
     for err in stats.errors[:20]:
         console.print(f"  [red]failed[/red] {err}")
+    _recheck()
     _auto_send()
     if not no_export:
         export(out=out or _default_export_path())
+
+
+def _recheck() -> None:
+    """Re-check lead emails when someone asked for it in the dashboard's Settings."""
+    from foreman.stages import recheck
+
+    with db.connection() as conn:
+        settings_store.apply(conn)
+        stats = recheck.run(conn)
+    if stats is not None:
+        console.print(f"email re-check: {stats.summary()}")
 
 
 def _auto_send() -> None:

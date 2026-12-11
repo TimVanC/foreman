@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
 import { fullBody, sql } from "@/lib/db";
+import { EXISTING_SINCE } from "@/lib/auto-send";
 import { logoEmail } from "@/lib/email-html";
 import { pitch, readSettings } from "@/lib/settings";
 import { connect, DATA_CENTERS, MailError, seal, send, sendAddresses, senderFor, signatureFor } from "@/lib/zoho";
@@ -278,8 +279,10 @@ export async function disconnectZoho() {
 }
 
 /**
- * Settings: the automatic-sending switch. intent: on | off | resume.
- * Turning it on sends from the signed-in user's mailbox, and only drafts written from then on.
+ * Settings: the automatic-sending switch. intent: on | off | resume | existing | recheck.
+ * Turning it on sends from the signed-in user's mailbox: drafts written from then on, plus the
+ * ones already waiting when "existing" is ticked (or added later with intent existing).
+ * recheck asks the worker to verify again the address of every lead with an unsent draft.
  */
 export async function setAutoSend(_prev: FormState, formData: FormData): Promise<FormState> {
   const user = await currentUser();
@@ -287,9 +290,19 @@ export async function setAutoSend(_prev: FormState, formData: FormData): Promise
   try {
     if (intent === "on") {
       if (!(await senderFor(user))) return { error: "Connect your Zoho Mail mailbox first." };
+      const existing = formData.get("existing") === "on";
       await sql`
-        UPDATE auto_send SET enabled = true, username = ${user}, since = now(),
+        UPDATE auto_send SET enabled = true, username = ${user},
+               since = CASE WHEN ${existing} THEN ${EXISTING_SINCE}::timestamptz ELSE now() END,
                paused_reason = NULL, paused_at = NULL, updated_by = ${user}, updated_at = now()`;
+    } else if (intent === "existing") {
+      await sql`
+        UPDATE auto_send SET since = ${EXISTING_SINCE}::timestamptz, updated_by = ${user}, updated_at = now()
+         WHERE enabled`;
+    } else if (intent === "recheck") {
+      await sql`UPDATE auto_send SET recheck_requested_at = now(), recheck_requested_by = ${user}`;
+      revalidatePath("/", "layout");
+      return { ok: "Re-check requested. The worker runs it within about 5 minutes.", at: Date.now() };
     } else if (intent === "resume") {
       await sql`
         UPDATE auto_send SET paused_reason = NULL, paused_at = NULL, updated_by = ${user}, updated_at = now()`;
