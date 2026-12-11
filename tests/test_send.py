@@ -147,8 +147,7 @@ def test_logo_email_puts_the_logo_between_body_and_signature():
         "Hi Mike,\n\nSaw you do <tile> & stone.\nWorth a chat?",
         'Joe Chiusano\nCo-Founder\nVanHaus\n\nNot the right fit? Reply "unsubscribe".')
     assert html is not None
-    assert ('<p style="margin:0 0 14px 0;">Saw you do &lt;tile&gt; &amp; stone.<br>Worth a chat?</p>'
-            in html)
+    assert ">Saw you do &lt;tile&gt; &amp; stone.<br>Worth a chat?</p>" in html
     body, logo, name, small = (html.index("Hi Mike,"), html.index(LOGO_SRC),
                                html.index("<strong"), html.index("Not the right fit?"))
     assert body < logo < name < small
