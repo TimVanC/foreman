@@ -1,5 +1,7 @@
-# The pitch for Foreman's email drafts. Edit this to change what drafts say; no code changes
-# needed. After editing, regenerate drafts with: foreman rerun --stage draft
+# The starting pitch for Foreman's email drafts. On its first run after migration 008, the
+# worker copies this into the dashboard (Settings → The pitch); from then on the pitch is
+# edited there and this file is no longer read for it. To start over from this file, delete
+# the `outreach` row from app_settings.
 #
 # Values in <angle brackets> are placeholders. Drafts are marked needs_review until they are
 # replaced, so nothing with a placeholder can be exported as ready to send.

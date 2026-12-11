@@ -69,8 +69,25 @@ class Outreach:
         return sorted({m for f in fields for m in PLACEHOLDER_RE.findall(f)})
 
 
-def load_outreach(path: Path = OUTREACH_PATH) -> Outreach:
+OUTREACH_FIELDS = ("sender_name", "sender_title", "company_name", "offer", "call_to_action",
+                   "signature", "min_confidence", "body_words", "banned_phrases")
+
+
+def outreach_dict(path: Path = OUTREACH_PATH) -> dict:
+    """The pitch from the YAML file, in the shape the dashboard saves it."""
     data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    return {k: data[k] for k in OUTREACH_FIELDS if k in data}
+
+
+def load_outreach(path: Path = OUTREACH_PATH, conn: Conn | None = None) -> Outreach:
+    """The pitch: what is saved in the dashboard's Settings, else config/outreach.yaml."""
+    data = outreach_dict(path)
+    if conn is not None:
+        from foreman import settings_store
+
+        saved = settings_store.get_value(conn, settings_store.OUTREACH)
+        if isinstance(saved, dict):
+            data.update({k: v for k, v in saved.items() if k in OUTREACH_FIELDS and v is not None})
     words = data.get("body_words") or {}
     return Outreach(
         sender_name=str(data.get("sender_name", "")).strip(),
@@ -352,7 +369,7 @@ def run(ctx: Context, company: dict, drafter: Drafter | None = None) -> str:
             return "skipped: current draft was edited by hand"
         if not regenerate and _still_primary(conn, existing.get("person_id")):
             return "skipped: already drafted"
-    cfg = load_outreach(ctx.options.get("outreach_path") or OUTREACH_PATH)
+    cfg = load_outreach(ctx.options.get("outreach_path") or OUTREACH_PATH, conn)
     rcpt, reason = eligibility(conn, company, cfg)
     if rcpt is None:
         if existing is not None and existing["status"] in ("draft", "needs_review") \

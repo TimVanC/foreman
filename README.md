@@ -59,7 +59,12 @@ the server accepts everything, so it can't be confirmed), `risky`, `unknown`, `i
   is shown on the same page.
 - **Company page**: who to contact, the email draft (edit, approve/reject, send from your
   Zoho Mail mailbox), the facts it used, every person and contact with sources, and suppress.
-- **Settings**: connect your Zoho Mail mailbox, and the automatic-sending switch.
+- **Settings** (everyone who can sign in is an admin; every change is logged):
+  - **Email:** connect your Zoho Mail mailbox, the automatic-sending switch, and its limits.
+  - **Domains:** what `vanhaus.dev`, `getvanhaus.com` and `vanhaushq.com` are each for, and
+    which connected mailbox is on which (`dashboard/lib/domains.ts`).
+  - **The pitch:** sender, offer, the ask, signature, email length, banned phrases.
+  - **API keys & spend:** the four API keys and the monthly spend caps.
 
 It reads the same Neon database through a limited role (`foreman_dashboard`: read, add
 companies and searches, flag suppression, change draft status).
@@ -84,8 +89,27 @@ npx vercel deploy --prod --scope tims-projects-6e08583a
 The worker runs on Railway (project `foreman`, service `worker`) as a cron job every 5
 minutes: `foreman run --no-export` runs any searches saved in the dashboard, researches
 whatever is queued, sends what automatic sending allows, then exits. Built from the repo's
-`Dockerfile`; the HTML cache lives on a Railway volume at `/data`. Variables: `DATABASE_URL`,
-the four API keys, and `MAIL_SECRET` for automatic sending (see below).
+`Dockerfile`; the HTML cache lives on a Railway volume at `/data`. Variables: `DATABASE_URL`
+and `MAIL_SECRET` (see below). The API keys and spend caps can be Railway variables too, but
+values saved in the dashboard's Settings win over them.
+
+## Settings saved in the dashboard
+
+`app_settings` (migration 008) holds what the dashboard's Settings pages save. Each worker
+run loads it first (`src/foreman/settings_store.py`); anything not saved there falls back to
+the worker's environment variable.
+
+- **API keys** are sealed by the dashboard with AES-GCM using `MAIL_SECRET` (or
+  `SESSION_SECRET`), the same key as the Zoho connection, and are write-only: the dashboard's
+  database role can't read `value_enc`, and the page shows only the last four characters.
+  The worker decrypts them with its own `MAIL_SECRET`, which must match the dashboard's.
+- **Spend caps** and **the pitch** are plain values. The pitch is copied from
+  `config/outreach.yaml` on the first run after the migration, then edited in Settings.
+- **What can't move there:** `DATABASE_URL`, `SESSION_SECRET` / `MAIL_SECRET` (the key that
+  protects the rest) and `DASHBOARD_USERS` stay in Vercel and Railway.
+- `settings_log` records who changed which setting and when, never the values. The worker
+  reports which variables it found (names only) so Settings can show where each key comes
+  from.
 
 - Railway only rebuilds when a pushed file matches the service's watch paths (`src`,
   `migrations`, `prompts`, `config`, `pyproject.toml`, `Dockerfile`). If a push doesn't
@@ -129,8 +153,9 @@ unless a person clicks Send in the dashboard or automatic sending is switched on
   name, banned phrases, personal details (family, health, home, personal social media), no
   links; then a Haiku grounding check, claim by claim. One retry with the problems listed,
   then `needs_review` with the reasons.
-- **The pitch:** `config/outreach.yaml` (sender, offer, call to action, signature, banned
-  phrases). While it still has `<placeholders>`, every draft is held as `needs_review`.
+- **The pitch:** Settings → The pitch in the dashboard (sender, offer, call to action,
+  signature, banned phrases), first copied from `config/outreach.yaml`. While it still has
+  `<placeholders>`, every draft is held as `needs_review`.
 - **Review:** the dashboard's company page shows the draft, the evidence behind it, and
   Send / Approve / Reject / Mark sent buttons. Each regeneration is a new row in `drafts`; approved
   and sent drafts are only redrafted with `--force`.
@@ -148,10 +173,10 @@ Settings; from then on the worker sends drafts by itself from that mailbox
   (`unverifiable`) addresses, drafts someone pointed at another address, suppressed addresses,
   and companies or addresses already emailed never qualify. Only drafts written after the
   switch was turned on are sent; older ones wait for a person.
-- **Limits:** 100 emails a day from the mailbox (emails sent by hand count), 2 minutes apart,
-  9 am to 5 pm Eastern, Monday to Friday. A worker run sends at most two, so about 24 an
-  hour. To change a limit, update the `auto_send` row (`daily_cap`, `gap_seconds`,
-  `timezone`, `start_hour`, `end_hour`, `weekdays_only`).
+- **Limits:** by default 100 emails a day from the mailbox (emails sent by hand count),
+  2 minutes apart, 9 am to 5 pm Eastern, Monday to Friday; change them under Settings →
+  Email → Sending limits. A worker run sends at most two, so about 24 an hour at a
+  2-minute gap.
 - **Failures pause it.** If Zoho refuses an email, can't be reached, or doesn't answer
   clearly, sending stops and Settings shows why until someone clicks Resume. A refused draft
   goes back to `needs_review`; one whose outcome is unknown is never re-sent automatically.
@@ -159,7 +184,7 @@ Settings; from then on the worker sends drafts by itself from that mailbox
   worker needs the same key: set `MAIL_SECRET` on the Railway service to the dashboard's
   `MAIL_SECRET`, or to its `SESSION_SECRET` if `MAIL_SECRET` isn't set in Vercel. Without it
   the worker sends nothing and Settings says the worker hasn't checked in.
-- **Deploy order:** worker first (it applies migration 007), then the dashboard.
+- **Deploy order:** worker first (it applies migrations 007 and 008), then the dashboard.
 - Zoho Mail's terms don't allow bulk unsolicited email. The limits above keep volume low,
   but a spam complaint can still get the mailbox's outgoing mail blocked; a separate sending
   domain keeps that away from everyday email.

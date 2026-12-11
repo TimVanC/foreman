@@ -1,7 +1,9 @@
 import { headers } from "next/headers";
+import Link from "next/link";
 import { disconnectZoho } from "@/app/mail-actions";
 import { AutoSendForm } from "@/components/auto-send-form";
 import { IconCheck } from "@/components/icons";
+import { SendingLimitsForm } from "@/components/settings-forms";
 import { ZohoConnectForm } from "@/components/zoho-connect-form";
 import { autoSend, sendingHours } from "@/lib/auto-send";
 import { DATA_CENTERS, SCOPES, senderFor } from "@/lib/zoho";
@@ -15,21 +17,15 @@ export default async function SettingsPage() {
   const centers = Object.entries(DATA_CENTERS).map(([value, c]) => ({ value, label: c.label }));
 
   return (
-    <div className="page">
-      <div className="page-head">
-        <div>
-          <h1>Settings</h1>
-          <p>Signed in as {user}. These settings are yours; other people connect their own mailbox.</p>
-        </div>
-      </div>
-
-      <section className="card" style={{ maxWidth: 760 }}>
+    <>
+      <section className="card">
         <div className="card-head">
           <div>
-            <h2>Send email from Foreman</h2>
+            <h2>Your mailbox</h2>
             <p>
-              Connect your Zoho Mail mailbox to send drafts with one click. Emails go out from your own address, and
-              replies come back to your inbox as usual.
+              Connect your Zoho Mail mailbox to send drafts with one click. Emails go out from that address, and replies
+              come back to it as usual. Each person connects their own; for outreach, connect the sending domain&apos;s
+              mailbox (see <Link href="/settings/domains">Domains</Link>).
             </p>
           </div>
         </div>
@@ -81,7 +77,7 @@ export default async function SettingsPage() {
         </div>
       </section>
 
-      <section className="card" style={{ maxWidth: 760, marginTop: 20 }}>
+      <section className="card">
         <div className="card-head">
           <div>
             <h2>Send automatically</h2>
@@ -136,7 +132,8 @@ export default async function SettingsPage() {
                 </li>
                 <li>
                   At most <strong>{auto.daily_cap} emails a day</strong> from the mailbox, counting ones sent by
-                  hand, a couple of minutes apart, {sendingHours(auto)}.
+                  hand, {Math.round(auto.gap_seconds / 60)} minutes apart, {sendingHours(auto)}. Change these under Sending
+                  limits below.
                 </li>
                 <li>
                   Only drafts written after you turn it on.
@@ -158,6 +155,32 @@ export default async function SettingsPage() {
           )}
         </div>
       </section>
-    </div>
+
+      {auto && (
+        <section className="card">
+          <div className="card-head">
+            <div>
+              <h2>Sending limits</h2>
+              <p>
+                How fast automatic sending goes. Start a new mailbox around 30 a day and raise it gradually; about 30 to 50
+                a day per mailbox is the safe range.
+              </p>
+            </div>
+          </div>
+          <div className="card-body">
+            <SendingLimitsForm
+              limits={{
+                daily_cap: auto.daily_cap,
+                gap_seconds: auto.gap_seconds,
+                timezone: auto.timezone,
+                start_hour: auto.start_hour,
+                end_hour: auto.end_hour,
+                weekdays_only: auto.weekdays_only,
+              }}
+            />
+          </div>
+        </section>
+      )}
+    </>
   );
 }

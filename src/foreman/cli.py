@@ -12,7 +12,7 @@ import typer
 from rich.console import Console
 from rich.table import Table
 
-from foreman import db
+from foreman import db, settings_store
 from foreman.config import ROOT, get_settings
 from foreman.context import Context
 from foreman.stages import export as export_stage
@@ -67,6 +67,7 @@ def run(
         raise typer.BadParameter("--places needs --county")
     with db.connection() as conn:
         db.migrate(conn)
+        settings_store.apply(conn)
         companies: list[input_stage.CompanyIn] = []
         if csv_path:
             companies += input_stage.read_csv(csv_path, trade=trade, county=county, state=state)
@@ -152,6 +153,7 @@ def rerun_cmd(
 ) -> None:
     """Re-run a stage and everything after it, from cached HTML."""
     with db.connection() as conn:
+        settings_store.apply(conn)
         if unsure_owners:
             ids = [r["id"] for r in conn.execute(
                 """SELECT c.id FROM companies c
@@ -185,6 +187,7 @@ def draft_cmd(
 
     with db.connection() as conn:
         db.migrate(conn)
+        settings_store.apply(conn)
         row = conn.execute("SELECT * FROM companies WHERE domain=%s",
                            (domain_of(company) or company,)).fetchone()
         if row is None:

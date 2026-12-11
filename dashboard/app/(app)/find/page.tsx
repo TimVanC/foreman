@@ -6,6 +6,7 @@ import { FindForm } from "@/components/find-form";
 import { IconCheck } from "@/components/icons";
 import { STATES } from "@/lib/counties";
 import { sql } from "@/lib/db";
+import { budget, readSettings } from "@/lib/settings";
 
 export const dynamic = "force-dynamic";
 
@@ -58,6 +59,7 @@ export default async function FindPage({
   searchParams: Promise<Record<string, string | undefined>>;
 }) {
   const sp = await searchParams;
+  const settings = await readSettings();
   const [searches, [other], [spend]] = (await Promise.all([
     sql`
       SELECT s.id, s.trade, s.state, s.counties, s.status, s.found, s.added, s.known, s.error,
@@ -77,8 +79,8 @@ export default async function FindPage({
         FROM api_usage WHERE created_at >= date_trunc('month', now())`,
   ])) as [SearchRow[], { working: number; failed: number }[], { claude: number; hunter: number }[]];
   const meters = [
-    { label: "AI research", spent: spend.claude, budget: Number(process.env.CLAUDE_MONTHLY_BUDGET ?? 10) },
-    { label: "Hunter lookups", spent: spend.hunter, budget: Number(process.env.HUNTER_MONTHLY_BUDGET ?? 10) },
+    { label: "AI research", spent: spend.claude, budget: budget(settings, "budget.claude_monthly_usd") },
+    { label: "Hunter lookups", spent: spend.hunter, budget: budget(settings, "budget.hunter_monthly_usd") },
   ].filter((m) => m.budget > 0);
   const claudeOver = meters[0]?.label === "AI research" && meters[0].spent >= meters[0].budget;
   const hunterOver = meters.some((m) => m.label === "Hunter lookups" && m.spent >= m.budget);

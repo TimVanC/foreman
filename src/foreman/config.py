@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from pathlib import Path
+from typing import Any
 
 from dotenv import load_dotenv
 
@@ -44,8 +45,26 @@ class Settings:
             raise RuntimeError(f"Missing configuration: {env_names}. Set it in .env.")
 
 
+# Values saved in the dashboard's Settings, loaded by settings_store.apply() at the start
+# of a run. They win over environment variables.
+_OVERRIDES: dict[str, Any] = {}
+
+
+def set_overrides(values: dict[str, Any]) -> None:
+    _OVERRIDES.clear()
+    _OVERRIDES.update(values)
+    get_settings.cache_clear()
+
+
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
+    """Environment settings with any dashboard overrides applied."""
+    base = env_settings()
+    return replace(base, **_OVERRIDES) if _OVERRIDES else base
+
+
+def env_settings() -> Settings:
+    """Settings from the environment (.env locally, Railway variables in production)."""
     load_dotenv(ROOT / ".env")
     data_dir = Path(_env("FOREMAN_DATA_DIR", "data"))
     if not data_dir.is_absolute():

@@ -1,5 +1,6 @@
 import "server-only";
 import { sql } from "@/lib/db";
+import { hourLabel, TIMEZONES } from "@/lib/sending-hours";
 
 // Automatic sending (migration 007). The worker does the sending; the dashboard holds the
 // switch and shows what the worker is doing. The rules for which drafts qualify live in the
@@ -67,21 +68,8 @@ export async function draftAuto(draftId: number): Promise<{ sent_auto: boolean; 
   }
 }
 
-function hour(h: number): string {
-  if (h === 0 || h === 24) return "midnight";
-  if (h === 12) return "noon";
-  return h < 12 ? `${h} am` : `${h - 12} pm`;
-}
-
-const ZONES: Record<string, string> = {
-  "America/New_York": "Eastern",
-  "America/Chicago": "Central",
-  "America/Denver": "Mountain",
-  "America/Los_Angeles": "Pacific",
-};
-
 /** "9 am to 5 pm Eastern, Monday to Friday" */
 export function sendingHours(a: AutoSend): string {
-  const zone = ZONES[a.timezone] ?? a.timezone;
-  return `${hour(a.start_hour)} to ${hour(a.end_hour)} ${zone}, ${a.weekdays_only ? "Monday to Friday" : "every day"}`;
+  const zone = TIMEZONES.find((z) => z.value === a.timezone)?.label ?? a.timezone;
+  return `${hourLabel(a.start_hour)} to ${hourLabel(a.end_hour)} ${zone}, ${a.weekdays_only ? "Monday to Friday" : "every day"}`;
 }
