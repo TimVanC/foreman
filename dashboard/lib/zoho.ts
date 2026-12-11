@@ -27,6 +27,8 @@ export type Sender = {
   connected_at: string;
   /** The mailbox's own signature; null means use the default from The pitch. */
   signature?: string | null;
+  /** Put the VanHaus logo above the signature: emails then go out as HTML. */
+  logo_signature?: boolean | null;
 };
 
 /**
@@ -208,8 +210,17 @@ export function fromHeader(s: Pick<Sender, "from_address" | "display_name">): st
   return name ? `"${name}" <${s.from_address}>` : s.from_address;
 }
 
-/** Send a plain-text email from the sender's own mailbox. Returns Zoho's message id if given. */
-export async function send(s: Sender, to: string, subject: string, text: string): Promise<string | null> {
+/**
+ * Send an email from the sender's own mailbox: plain text, or HTML when `html` is given.
+ * Returns Zoho's message id if given.
+ */
+export async function send(
+  s: Sender,
+  to: string,
+  subject: string,
+  text: string,
+  html?: string | null,
+): Promise<string | null> {
   const access = await accessToken(s);
   const res = await fetch(`${DATA_CENTERS[s.data_center].mail}/api/accounts/${encodeURIComponent(s.account_id)}/messages`, {
     method: "POST",
@@ -222,8 +233,8 @@ export async function send(s: Sender, to: string, subject: string, text: string)
       fromAddress: fromHeader(s),
       toAddress: to,
       subject,
-      content: text,
-      mailFormat: "plaintext",
+      content: html || text,
+      mailFormat: html ? "html" : "plaintext",
     }),
     cache: "no-store",
   });

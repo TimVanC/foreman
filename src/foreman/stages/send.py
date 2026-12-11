@@ -23,6 +23,7 @@ from zoneinfo import ZoneInfo
 from foreman.clients.zoho import MailError, MailRejected, MailUnknown
 from foreman.config import get_settings
 from foreman.db import Conn
+from foreman.email_html import logo_email
 from foreman.stages.draft import full_body
 
 log = logging.getLogger(__name__)
@@ -32,7 +33,8 @@ LEASE_MINUTES = 15
 
 
 class Mailer(Protocol):
-    def send(self, sender: dict[str, Any], to: str, subject: str, text: str) -> str | None: ...
+    def send(self, sender: dict[str, Any], to: str, subject: str, text: str,
+             html: str | None = None) -> str | None: ...
 
 
 @dataclass
@@ -58,7 +60,8 @@ def day_start(cfg: dict[str, Any], now: datetime) -> datetime:
 def _state(conn: Conn) -> dict[str, Any] | None:
     return conn.execute(
         """SELECT a.*, s.data_center, s.from_address, s.account_id, s.client_id,
-                  s.client_secret_enc, s.refresh_token_enc, s.signature, s.display_name
+                  s.client_secret_enc, s.refresh_token_enc, s.signature, s.display_name,
+                  s.logo_signature
              FROM auto_send a LEFT JOIN mail_senders s ON s.username = a.username"""
     ).fetchone()
 
@@ -188,8 +191,12 @@ def _send_one(conn: Conn, mailer: Mailer, cfg: dict[str, Any], item: dict[str, A
     if d is None:
         return True  # no longer eligible; look for the next one
     signature = signature_for(d["signature"], cfg)
+    # With the mailbox's logo switched on the email goes out as HTML; a hand-edited draft
+    # (no separate signature) stays plain text.
+    html = logo_email(d["body"], signature) if cfg.get("logo_signature") else None
     try:
-        message_id = mailer.send(cfg, to, d["subject"], full_body(d["body"], signature))
+        message_id = mailer.send(cfg, to, d["subject"], full_body(d["body"], signature),
+                                 **({"html": html} if html else {}))
     except Exception as exc:
         conn.rollback()
         _failed(conn, exc, draft_id, to, item["domain"])

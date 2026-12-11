@@ -125,3 +125,39 @@ def test_from_line_carries_the_senders_name():
     assert from_header({"from_address": "joe@vanhaus.test"}) == "joe@vanhaus.test"
     assert from_header({"from_address": "joe@vanhaus.test", "display_name": ' Joe  "C" <x> '}) \
         == '"Joe C x" <joe@vanhaus.test>'
+
+
+def test_html_is_posted_when_given():
+    posts = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "accounts.zoho.com":
+            return httpx.Response(200, json={"access_token": "tok"})
+        posts.append(json.loads(request.content))
+        return httpx.Response(200, json={"status": {"code": 200}, "data": {"messageId": 1}})
+
+    _mail(handler).send(SENDER, "mike@ridgeway.test", "s", "Hi Mike,", html="<p>Hi Mike,</p>")
+    assert posts[0]["content"] == "<p>Hi Mike,</p>" and posts[0]["mailFormat"] == "html"
+
+
+def test_logo_email_puts_the_logo_between_body_and_signature():
+    from foreman.email_html import LOGO_SRC, logo_email
+
+    html = logo_email(
+        "Hi Mike,\n\nSaw you do <tile> & stone.\nWorth a chat?",
+        'Joe Chiusano\nCo-Founder\nVanHaus\n\nNot the right fit? Reply "unsubscribe".')
+    assert html is not None
+    assert ('<p style="margin:0 0 14px 0;">Saw you do &lt;tile&gt; &amp; stone.<br>Worth a chat?</p>'
+            in html)
+    body, logo, name, small = (html.index("Hi Mike,"), html.index(LOGO_SRC),
+                               html.index("<strong"), html.index("Not the right fit?"))
+    assert body < logo < name < small
+    assert ">Joe Chiusano</strong>" in html and "Reply &quot;unsubscribe&quot;." in html
+    assert "<a " not in html  # no links: the logo is an image only
+
+
+def test_logo_email_needs_a_separate_signature():
+    from foreman.email_html import logo_email
+
+    assert logo_email("Hi Mike,\n\nJoe", None) is None
+    assert logo_email("Hi Mike,", "  \n") is None

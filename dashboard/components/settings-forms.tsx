@@ -258,7 +258,15 @@ export function SendingLimitsForm({ limits }: { limits: Limits }) {
 }
 
 /** The signed-in user's own signature, used for every email sent from their mailbox. */
-export function SignatureForm({ signature, fallback }: { signature: string; fallback: string }) {
+export function SignatureForm({
+  signature,
+  fallback,
+  logo,
+}: {
+  signature: string;
+  fallback: string;
+  logo: boolean;
+}) {
   const [state, action, pending] = useActionState<SettingsState, FormData>(saveSignature, {});
   return (
     <form action={action} className="form-grid" style={{ maxWidth: "none", marginTop: 20 }}>
@@ -276,6 +284,17 @@ export function SignatureForm({ signature, fallback }: { signature: string; fall
           rows={8}
           maxLength={600}
         />
+      </label>
+      <label style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>
+        <input type="checkbox" name="logo" defaultChecked={logo} key={String(logo)} style={{ marginTop: 3 }} />
+        <span>
+          Show the VanHaus logo above my signature
+          <span className="field-help" style={{ display: "block" }}>
+            Emails from your mailbox then go out formatted, with the logo image loaded from vanhaus.dev. Leave it off
+            to send plain text, which is the safer choice for a new mailbox&apos;s first cold emails. A draft whose
+            text you edited by hand always goes out as plain text.
+          </span>
+        </span>
       </label>
       <Result state={state} />
       <div>
@@ -327,7 +346,7 @@ export function TestEmailForm() {
       <label>
         Send a test email
         <span className="field-help">
-          One plain email from this mailbox with its signature, to an address of your own. Use it to check the From
+          One email from this mailbox with its signature, to an address of your own. Use it to check the From
           address and that it lands in the inbox.
         </span>
         <input name="to" type="email" className="input" placeholder="you@example.com" autoComplete="off" required />

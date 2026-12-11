@@ -95,8 +95,10 @@ class ZohoMail:
         self._tokens[sender["username"]] = token
         return token
 
-    def send(self, sender: dict[str, Any], to: str, subject: str, text: str) -> str | None:
-        """Send a plain-text email from the sender's mailbox. Returns Zoho's message id."""
+    def send(self, sender: dict[str, Any], to: str, subject: str, text: str,
+             html: str | None = None) -> str | None:
+        """Send an email from the sender's mailbox: plain text, or HTML when `html` is given.
+        Returns Zoho's message id."""
         token = self._access_token(sender)
         mail_host = DATA_CENTERS[sender["data_center"]][1]
         url = f"{mail_host}/api/accounts/{sender['account_id']}/messages"
@@ -105,7 +107,8 @@ class ZohoMail:
                 url,
                 headers={"Authorization": f"Zoho-oauthtoken {token}", "Accept": "application/json"},
                 json={"fromAddress": from_header(sender), "toAddress": to, "subject": subject,
-                      "content": text, "mailFormat": "plaintext"},
+                      "content": html or text,
+                      "mailFormat": "html" if html else "plaintext"},
             )
         except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
             raise MailError(f"Couldn't reach Zoho Mail ({type(exc).__name__}).") from exc

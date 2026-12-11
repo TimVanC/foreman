@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
 import { fullBody, sql } from "@/lib/db";
+import { logoEmail } from "@/lib/email-html";
 import { pitch, readSettings } from "@/lib/settings";
 import { connect, DATA_CENTERS, MailError, seal, send, sendAddresses, senderFor, signatureFor } from "@/lib/zoho";
 
@@ -120,7 +121,8 @@ export async function updateDraft(_prev: FormState, formData: FormData): Promise
   const [fresh] = (await sql`SELECT subject, body, signature FROM drafts WHERE id = ${id}`) as DraftRow[];
   try {
     const signature = signatureFor(fresh.signature, sender);
-    const messageId = await send(sender, recipient, fresh.subject, fullBody(fresh.body, signature));
+    const html = sender.logo_signature ? logoEmail(fresh.body, signature) : null;
+    const messageId = await send(sender, recipient, fresh.subject, fullBody(fresh.body, signature), html);
     // Keep the signature it actually went out with, so the sent copy shows what was sent.
     await sql`
       UPDATE drafts SET status = 'sent', sent_at = now(), signature = ${signature}, sent_by = ${user}, sent_from = ${sender.from_address},
@@ -173,17 +175,20 @@ export async function connectZoho(_prev: FormState, formData: FormData): Promise
 export async function saveSignature(_prev: FormState, formData: FormData): Promise<FormState> {
   const user = await currentUser();
   const text = String(formData.get("signature") ?? "").replace(/\r\n/g, "\n").trim();
+  const logo = formData.get("logo") === "on";
   if (text.length > 600) return { error: "Keep the signature under 600 characters." };
   let rows: unknown[];
   try {
     rows = await sql`
-      UPDATE mail_senders SET signature = ${text || null} WHERE username = ${user} RETURNING username`;
+      UPDATE mail_senders SET signature = ${text || null}, logo_signature = ${logo}
+       WHERE username = ${user} RETURNING username`;
   } catch {
     return { error: "Couldn't save the signature. Has the worker updated the database yet?" };
   }
   if (rows.length === 0) return { error: "Connect your Zoho Mail mailbox first." };
   revalidatePath("/", "layout");
-  return { ok: text ? "Signature saved." : "Signature cleared; emails use the default from The pitch.", at: Date.now() };
+  const saved = text ? "Signature saved." : "Signature cleared; emails use the default from The pitch.";
+  return { ok: `${saved} ${logo ? "The logo goes above it." : "Emails go out as plain text."}`, at: Date.now() };
 }
 
 /** Settings: the name and address emails go out from. The address is the mailbox's main one or an alias. */
@@ -209,8 +214,8 @@ export async function saveFromAddress(_prev: FormState, formData: FormData): Pro
 }
 
 /**
- * Settings: send one plain test email from the connected mailbox, with the signature a real
- * email would carry. For checking the From address, SPF/DKIM/DMARC and inbox placement.
+ * Settings: send one test email from the connected mailbox, with the signature (and logo, if
+ * switched on) a real email would carry. For checking the From address, SPF/DKIM/DMARC and inbox placement.
  */
 export async function sendTestEmail(_prev: FormState, formData: FormData): Promise<FormState> {
   const user = await currentUser();
@@ -221,7 +226,8 @@ export async function sendTestEmail(_prev: FormState, formData: FormData): Promi
   const signature = sender.signature?.trim() || pitch(await readSettings())?.signature || null;
   const body = `This is a test email from Foreman, sent from ${sender.from_address}.\n\nIf it reached your inbox, the mailbox is connected and the address is working.\n`;
   try {
-    await send(sender, to, "Test email from Foreman", fullBody(body, signature));
+    const html = sender.logo_signature ? logoEmail(body, signature) : null;
+    await send(sender, to, "Test email from Foreman", fullBody(body, signature), html);
   } catch (e) {
     return { error: e instanceof MailError ? e.message : "Couldn't reach Zoho Mail. Nothing was sent; try again." };
   }

@@ -56,7 +56,7 @@ export default async function SettingsPage() {
                 name={sender.display_name ?? ""}
                 addresses={addresses.includes(current) ? addresses : [current, ...addresses]}
               />
-              <SignatureForm signature={sender.signature ?? ""} fallback={defaultSignature} />
+              <SignatureForm signature={sender.signature ?? ""} fallback={defaultSignature} logo={Boolean(sender.logo_signature)} />
               <TestEmailForm />
             </>
           ) : (
