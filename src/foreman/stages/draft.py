@@ -1,4 +1,5 @@
-"""Stage 9: a short, grounded cold-email draft for Joe to review. Foreman never sends email.
+"""Stage 9: a short, grounded cold-email draft for Joe to review. Sending is separate
+(the dashboard, or stages/send.py when automatic sending is on).
 
 Flow per company:
 1. Eligible? Primary contact at or above min_confidence, still a decision maker, with a best

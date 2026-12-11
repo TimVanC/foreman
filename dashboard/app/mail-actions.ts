@@ -163,6 +163,40 @@ export async function connectZoho(_prev: FormState, formData: FormData): Promise
 
 export async function disconnectZoho() {
   const user = await currentUser();
+  // Automatic sending can't outlive the mailbox it sends from.
+  try {
+    await sql`UPDATE auto_send SET enabled = false, updated_by = ${user}, updated_at = now() WHERE username = ${user}`;
+  } catch {
+    // Database without migration 007: there is no automatic sending to turn off.
+  }
   await sql`DELETE FROM mail_senders WHERE username = ${user}`;
-  revalidatePath("/settings");
+  revalidatePath("/", "layout");
+}
+
+/**
+ * Settings: the automatic-sending switch. intent: on | off | resume.
+ * Turning it on sends from the signed-in user's mailbox, and only drafts written from then on.
+ */
+export async function setAutoSend(_prev: FormState, formData: FormData): Promise<FormState> {
+  const user = await currentUser();
+  const intent = String(formData.get("intent") ?? "");
+  try {
+    if (intent === "on") {
+      if (!(await senderFor(user))) return { error: "Connect your Zoho Mail mailbox first." };
+      await sql`
+        UPDATE auto_send SET enabled = true, username = ${user}, since = now(),
+               paused_reason = NULL, paused_at = NULL, updated_by = ${user}, updated_at = now()`;
+    } else if (intent === "resume") {
+      await sql`
+        UPDATE auto_send SET paused_reason = NULL, paused_at = NULL, updated_by = ${user}, updated_at = now()`;
+    } else if (intent === "off") {
+      await sql`UPDATE auto_send SET enabled = false, updated_by = ${user}, updated_at = now()`;
+    } else {
+      return { error: "Unknown action." };
+    }
+  } catch {
+    return { error: "Couldn't change automatic sending. Has the worker updated the database yet?" };
+  }
+  revalidatePath("/", "layout");
+  return { ok: "Saved.", at: Date.now() };
 }

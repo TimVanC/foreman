@@ -7,6 +7,7 @@ import { CopyButton } from "@/components/copy-button";
 import { DraftEditor } from "@/components/draft-editor";
 import { IconArrowLeft, IconExternal, IconGlobe, IconMapPin, IconMail, IconPhone, IconWrench } from "@/components/icons";
 import { DRAFT_LABEL, DRAFT_TONE, fullBody, matchLevel, ORIGIN_LABEL, sql } from "@/lib/db";
+import { draftAuto } from "@/lib/auto-send";
 import { senderFor } from "@/lib/zoho";
 
 export const dynamic = "force-dynamic";
@@ -125,6 +126,7 @@ export default async function CompanyPage({ params }: { params: Promise<{ id: st
   const draft = drafts[0];
   const user = (await headers()).get("x-foreman-user") ?? "";
   const sender = user ? await senderFor(user) : null;
+  const auto = draft ? await draftAuto(draft.id) : { sent_auto: false, queued: false };
   const primary = people.find((p) => p.is_primary);
   const facts = sources.filter((s) => s.entity_type === "company" && s.field.startsWith("fact:"));
   const sourceById = new Map(sources.map((s) => [Number(s.id), s]));
@@ -200,6 +202,15 @@ export default async function CompanyPage({ params }: { params: Promise<{ id: st
                       </ul>
                     </div>
                   )}
+                  {auto.queued && draft.status === "draft" && (
+                    <div className="banner info compact" style={{ margin: "0 0 14px" }}>
+                      <IconMail size={15} />
+                      <span className="grow">
+                        Automatic sending is on: Foreman will send this by itself during business hours. Reject it to
+                        stop that, or send it now yourself.
+                      </span>
+                    </div>
+                  )}
                   {draft.status === "sent" ? (
                     <>
                       <div className="sent-box">
@@ -207,7 +218,9 @@ export default async function CompanyPage({ params }: { params: Promise<{ id: st
                         <span>
                           {draft.sent_at ? (
                             <>
-                              Sent to <strong>{draft.sent_to}</strong> from {draft.sent_from} by {draft.sent_by} on{" "}
+                              Sent {auto.sent_auto ? "automatically " : ""}to <strong>{draft.sent_to}</strong> from{" "}
+                              {draft.sent_from}
+                              {auto.sent_auto ? "" : ` by ${draft.sent_by}`} on{" "}
                               {new Date(draft.sent_at).toLocaleString("en-US", {
                                 month: "short",
                                 day: "numeric",

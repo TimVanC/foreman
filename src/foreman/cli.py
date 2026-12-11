@@ -18,6 +18,7 @@ from foreman.context import Context
 from foreman.stages import export as export_stage
 from foreman.stages import input as input_stage
 from foreman.stages import search as search_stage
+from foreman.stages import send as send_stage
 from foreman.worker import STAGE_NAMES, drain_queue, rerun
 
 app = typer.Typer(add_completion=False, help="Find owner-level contacts for trade companies.")
@@ -85,8 +86,38 @@ def run(
                       " queued companies wait for next month[/yellow]")
     for err in stats.errors[:20]:
         console.print(f"  [red]failed[/red] {err}")
+    _auto_send()
     if not no_export:
         export(out=out or _default_export_path())
+
+
+def _auto_send() -> None:
+    """Send what automatic sending allows right now (nothing unless it is switched on)."""
+    with db.connection() as conn:
+        sent = send_stage.run(conn)
+    if sent.stopped != "off":
+        console.print(f"automatic sending: {sent.sent} sent ({sent.stopped or 'more waiting'})")
+
+
+@app.command()
+def send(
+    dry_run: Annotated[bool, typer.Option(
+        "--dry-run", help="List what is waiting; send nothing")] = False,
+) -> None:
+    """Send drafts that automatic sending allows right now. Does nothing unless it is
+    switched on in the dashboard's Settings."""
+    with db.connection() as conn:
+        db.migrate(conn)
+    if not dry_run:
+        _auto_send()
+        return
+    with db.connection() as conn:
+        cfg = conn.execute("SELECT enabled, paused_reason, since FROM auto_send").fetchone()
+        waiting = send_stage.queue(conn, cfg["since"]) if cfg["enabled"] else []
+    state = "off" if not cfg["enabled"] else "paused" if cfg["paused_reason"] else "on"
+    console.print(f"automatic sending is {state}; {len(waiting)} draft(s) waiting")
+    for w in waiting:
+        console.print(f"  {w['recipient']}  ({w['domain']})")
 
 
 @app.command()
@@ -148,7 +179,7 @@ def draft_cmd(
     company: Annotated[str, typer.Option("--company", help="Company domain")],
     force: Annotated[bool, typer.Option("--force", help="Redraft even if approved/sent")] = False,
 ) -> None:
-    """Draft (or redraft) the outreach email for one company. Never sends anything."""
+    """Draft (or redraft) the outreach email for one company. Sends nothing."""
     from foreman.stages import draft as draft_stage
     from foreman.util.domains import domain_of
 

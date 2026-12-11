@@ -6,30 +6,20 @@ in a throwaway schema that is dropped afterwards, so it is safe on the productio
 
 from __future__ import annotations
 
-import os
-import uuid
-
-import psycopg
 import pytest
-from dotenv import load_dotenv
-from psycopg.rows import dict_row
 
 from foreman import db
 from foreman.clients.llm import LLMResult, PageExtraction
 from foreman.clients.millionverifier import Verification
-from foreman.config import ROOT
 from foreman.context import Context
 from foreman.fetch import FetchResult
 from foreman.stages import export
 from foreman.stages.input import CompanyIn, ingest
 from foreman.worker import RunStats, process
 
+from .conftest import TEST_DB_URL as URL
 from .conftest import html, llm_json
 
-load_dotenv(ROOT / ".env")
-# Direct endpoint, not the pooler: the test sets search_path for its session, which
-# PgBouncer's transaction mode would not keep.
-URL = (os.environ.get("TEST_DATABASE_URL") or "").replace("-pooler.", ".") or None
 pytestmark = pytest.mark.skipif(not URL, reason="TEST_DATABASE_URL not set")
 
 SITE = "https://ridgewayhvac.test"
@@ -121,26 +111,6 @@ class FakeVerifier:
         self.seen.append(email)
         ok = email == "mike.kowalski@ridgewayhvac.test"
         return Verification(email, "valid" if ok else "invalid", "ok" if ok else "invalid", False)
-
-
-@pytest.fixture
-def conn(monkeypatch, tmp_path):
-    schema = f"foreman_test_{uuid.uuid4().hex[:8]}"
-    c = psycopg.connect(URL, row_factory=dict_row, prepare_threshold=None)
-    c.execute(f"CREATE SCHEMA {schema}")
-    c.execute(f"SET search_path TO {schema}")
-    c.commit()
-    monkeypatch.setenv("FOREMAN_DATA_DIR", str(tmp_path))
-    from foreman.config import get_settings
-
-    get_settings.cache_clear()
-    db.migrate(c)
-    yield c
-    c.rollback()
-    c.execute(f"DROP SCHEMA {schema} CASCADE")
-    c.commit()
-    c.close()
-    get_settings.cache_clear()
 
 
 def test_full_pipeline(conn, monkeypatch):

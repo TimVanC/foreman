@@ -34,6 +34,7 @@ foreman suppress someone@acmehvac.com         # opt-out: never exported again
 foreman retry                                 # failed companies back to pending
 foreman draft --company acmehvac.com          # draft (or redraft) one company's email
 foreman rerun --stage draft                   # regenerate drafts after a prompt/config change
+foreman send --dry-run                        # what automatic sending would send; plain `send` sends it
 ```
 
 The CSV needs a `url` (or `website` / `domain`) column; `name`, `trade`, `county`,
@@ -56,8 +57,9 @@ the server accepts everything, so it can't be confirmed), `risky`, `unknown`, `i
   dashboard saves one search per trade; the worker runs each through Google Places, queues every company
   it finds, and researches them. Pasting specific websites is optional. Progress per search
   is shown on the same page.
-- **Company page**: who to contact, the email draft with approve/reject/mark sent, the facts
-  it used, every person and contact with sources, and suppress.
+- **Company page**: who to contact, the email draft (edit, approve/reject, send from your
+  Zoho Mail mailbox), the facts it used, every person and contact with sources, and suppress.
+- **Settings**: connect your Zoho Mail mailbox, and the automatic-sending switch.
 
 It reads the same Neon database through a limited role (`foreman_dashboard`: read, add
 companies and searches, flag suppression, change draft status).
@@ -81,8 +83,9 @@ npx vercel deploy --prod --scope tims-projects-6e08583a
 
 The worker runs on Railway (project `foreman`, service `worker`) as a cron job every 5
 minutes: `foreman run --no-export` runs any searches saved in the dashboard, researches
-whatever is queued, then exits. Built from the repo's `Dockerfile`; the HTML cache lives on a
-Railway volume at `/data`. Variables: `DATABASE_URL` and the four API keys.
+whatever is queued, sends what automatic sending allows, then exits. Built from the repo's
+`Dockerfile`; the HTML cache lives on a Railway volume at `/data`. Variables: `DATABASE_URL`,
+the four API keys, and `MAIL_SECRET` for automatic sending (see below).
 
 - Railway only rebuilds when a pushed file matches the service's watch paths (`src`,
   `migrations`, `prompts`, `config`, `pyproject.toml`, `Dockerfile`). If a push doesn't
@@ -107,12 +110,14 @@ Railway volume at `/data`. Variables: `DATABASE_URL` and the four API keys.
 | verify | MillionVerifier, stops at the first valid address, catch-all → `unverifiable` |
 | fallback | Hunter Email Finder, only when no owner email is valid |
 | score | decision-maker score, primary person, best email and phone |
-| draft | Sonnet writes a grounded cold email (subject, opener, 80–120 word body) from Joe; checked against the evidence, regenerated once, else `needs_review`. Never sends. |
+| draft | Sonnet writes a grounded cold email (subject, opener, 80–120 word body) from Joe; checked against the evidence, regenerated once, else `needs_review`. |
+
+After the queue is drained, each run also sends what automatic sending allows (off by default).
 
 ## Email drafts
 
-Stage 9 writes one short cold email per company for Joe to edit and send from his outreach
-tool. Foreman never sends anything.
+Stage 9 writes one short cold email per company for Joe to edit and send. Nothing is sent
+unless a person clicks Send in the dashboard or automatic sending is switched on.
 
 - **Who gets one:** the primary contact scores at least `min_confidence` (0.6) in
   `config/outreach.yaml`, is a current decision maker, and has a best email that is not
@@ -127,9 +132,37 @@ tool. Foreman never sends anything.
 - **The pitch:** `config/outreach.yaml` (sender, offer, call to action, signature, banned
   phrases). While it still has `<placeholders>`, every draft is held as `needs_review`.
 - **Review:** the dashboard's company page shows the draft, the evidence behind it, and
-  Approve / Reject / Mark sent buttons. Each regeneration is a new row in `drafts`; approved
+  Send / Approve / Reject / Mark sent buttons. Each regeneration is a new row in `drafts`; approved
   and sent drafts are only redrafted with `--force`.
 - **Prompts:** `prompts/draft_email_v1.md` (writer), `prompts/draft_check_v1.md` (checker).
+
+## Automatic sending
+
+Off by default. Someone with a connected Zoho Mail mailbox turns it on in the dashboard's
+Settings; from then on the worker sends drafts by itself from that mailbox
+(`src/foreman/stages/send.py`). The switch and limits are the single row in `auto_send`.
+
+- **What goes out:** the rows of the `auto_send_queue` view (migration 007): the company's
+  current draft, status `draft` (it passed every check), addressed to the main contact at the
+  best email, and that email is MillionVerifier `valid`. `needs_review` drafts, catch-all
+  (`unverifiable`) addresses, drafts someone pointed at another address, suppressed addresses,
+  and companies or addresses already emailed never qualify. Only drafts written after the
+  switch was turned on are sent; older ones wait for a person.
+- **Limits:** 100 emails a day from the mailbox (emails sent by hand count), 2 minutes apart,
+  9 am to 5 pm Eastern, Monday to Friday. A worker run sends at most two, so about 24 an
+  hour. To change a limit, update the `auto_send` row (`daily_cap`, `gap_seconds`,
+  `timezone`, `start_hour`, `end_hour`, `weekdays_only`).
+- **Failures pause it.** If Zoho refuses an email, can't be reached, or doesn't answer
+  clearly, sending stops and Settings shows why until someone clicks Resume. A refused draft
+  goes back to `needs_review`; one whose outcome is unknown is never re-sent automatically.
+- **`MAIL_SECRET` on Railway:** the dashboard stores the Zoho connection encrypted, so the
+  worker needs the same key: set `MAIL_SECRET` on the Railway service to the dashboard's
+  `MAIL_SECRET`, or to its `SESSION_SECRET` if `MAIL_SECRET` isn't set in Vercel. Without it
+  the worker sends nothing and Settings says the worker hasn't checked in.
+- **Deploy order:** worker first (it applies migration 007), then the dashboard.
+- Zoho Mail's terms don't allow bulk unsolicited email. The limits above keep volume low,
+  but a spam complaint can still get the mailbox's outgoing mail blocked; a separate sending
+  domain keeps that away from everyday email.
 
 ## Public-records sources
 

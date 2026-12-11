@@ -1,14 +1,17 @@
 import { headers } from "next/headers";
 import { disconnectZoho } from "@/app/mail-actions";
+import { AutoSendForm } from "@/components/auto-send-form";
 import { IconCheck } from "@/components/icons";
 import { ZohoConnectForm } from "@/components/zoho-connect-form";
+import { autoSend, sendingHours } from "@/lib/auto-send";
 import { DATA_CENTERS, SCOPES, senderFor } from "@/lib/zoho";
 
 export const dynamic = "force-dynamic";
 
 export default async function SettingsPage() {
   const user = (await headers()).get("x-foreman-user") ?? "";
-  const sender = user ? await senderFor(user) : null;
+  const [sender, auto] = await Promise.all([user ? senderFor(user) : null, autoSend()]);
+  const autoState = !auto?.enabled ? "off" : auto.paused_reason ? "paused" : "on";
   const centers = Object.entries(DATA_CENTERS).map(([value, c]) => ({ value, label: c.label }));
 
   return (
@@ -73,6 +76,84 @@ export default async function SettingsPage() {
                 Foreman stores the secret and access token encrypted. It only asks Zoho for permission to send email and
                 to read which address is yours; it can&apos;t read your inbox.
               </p>
+            </>
+          )}
+        </div>
+      </section>
+
+      <section className="card" style={{ maxWidth: 760, marginTop: 20 }}>
+        <div className="card-head">
+          <div>
+            <h2>Send automatically</h2>
+            <p>
+              Let Foreman send new drafts by itself, without anyone reviewing them first. This switch is shared by
+              everyone who signs in here.
+            </p>
+          </div>
+        </div>
+        <div className="card-body">
+          {!auto ? (
+            <p className="muted" style={{ margin: 0 }}>
+              Not available yet: the worker hasn&apos;t updated the database. It does that the next time it runs.
+            </p>
+          ) : (
+            <>
+              {autoState === "on" && (
+                <div className="banner ok" style={{ marginBottom: 16 }}>
+                  <IconCheck />
+                  <span className="grow">
+                    On, sending from <strong>{auto.from_address ?? "a mailbox that was disconnected"}</strong>
+                    {auto.username && auto.username !== user ? ` (${auto.username}'s mailbox)` : ""}. Sent today:{" "}
+                    <strong>
+                      {auto.sent_today} of {auto.daily_cap}
+                    </strong>
+                    . Waiting to go out: <strong>{auto.waiting}</strong>.
+                  </span>
+                </div>
+              )}
+              {autoState === "paused" && (
+                <div className="banner bad" style={{ marginBottom: 16 }}>
+                  <span className="grow">
+                    <strong>Paused after a problem.</strong> {auto.paused_reason} Nothing more is sent until you
+                    resume.
+                  </span>
+                </div>
+              )}
+              {autoState === "on" && !auto.worker_seen && (
+                <div className="banner warn" style={{ marginBottom: 16 }}>
+                  <span className="grow">
+                    The worker hasn&apos;t checked in during the last half hour, so nothing is going out yet. It
+                    needs the <code>MAIL_SECRET</code> variable on Railway (the same value as this
+                    dashboard&apos;s) to use the mailbox.
+                  </span>
+                </div>
+              )}
+              <ul className="settings-steps">
+                <li>
+                  Only drafts that passed every check, going to an email address that was verified as a real inbox.
+                  Drafts marked &quot;Check first&quot; and addresses that can&apos;t be confirmed still wait for a
+                  person.
+                </li>
+                <li>
+                  At most <strong>{auto.daily_cap} emails a day</strong> from the mailbox, counting ones sent by
+                  hand, a couple of minutes apart, {sendingHours(auto)}.
+                </li>
+                <li>
+                  Only drafts written after you turn it on.
+                  {autoState !== "off" && auto.older > 0
+                    ? ` ${auto.older} older ${auto.older === 1 ? "draft still waits" : "drafts still wait"} for you under Leads.`
+                    : " Older drafts stay yours to review."}
+                </li>
+                <li>Nobody is emailed twice, and suppressed addresses are never emailed.</li>
+                <li>If Zoho refuses an email or can&apos;t be reached, sending pauses until someone looks.</li>
+              </ul>
+              {autoState === "off" && !sender && (
+                <p className="muted" style={{ fontSize: 13, marginTop: 0 }}>
+                  Connect your Zoho Mail mailbox above first; automatic emails go out from the mailbox of whoever
+                  turns this on.
+                </p>
+              )}
+              <AutoSendForm state={autoState} fromAddress={sender?.from_address ?? null} dailyCap={auto.daily_cap} />
             </>
           )}
         </div>

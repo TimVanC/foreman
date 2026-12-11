@@ -23,8 +23,9 @@ Foreman succeeds when it books discovery calls, not when it finds the most email
 
 **Non-goals (v1)**
 
-- Sending email or running sequences. Outreach lives in a separate cold-email tool. Foreman
-  drafts emails for Joe to review; it never sends anything itself.
+- Sequences and follow-ups. Foreman sends one first email per company, from Joe's own
+  mailbox: when Joe clicks Send, or by itself when automatic sending is switched on (see
+  the README).
 - Personal data: home addresses, personal social profiles, family members.
 - LinkedIn scraping.
 - Coverage outside small trade companies.
@@ -72,7 +73,8 @@ Eight stages run in order. Each is its own module, updates the company's status,
    from a stored evidence snippet, and the draft records which snippets it used. A validation pass checks
    the draft against the evidence; a failing draft is regenerated once, then marked `needs_review`.
    Sender, offer, call to action and signature live in `config/outreach.yaml`; the prompt is versioned in
-   `prompts/`. Drafts are exported for Joe's outreach tool. Foreman never sends email.
+   `prompts/`. Joe sends drafts from the dashboard, or automatic sending does for drafts that passed
+   every check and have a verified email (off by default; see the README).
 
 Status flow: pending, crawling, extracting, enriching, done, or failed (with the error saved).
 
@@ -87,7 +89,7 @@ Six tables in one Neon project. Everything runs on the `main` branch; tests that
 | people | id, company\_id, full\_name, first\_name, last\_name, role, decision\_maker\_score, is\_primary | Candidate owners and managers |
 | contacts | id, person\_id or company\_id, type (email/phone), value, origin (scraped/pattern/hunter/places), verification\_status, verified\_at | Emails and phones, at person or company level |
 | sources | id, entity\_type, entity\_id, field, source\_url, snippet, fetched\_at | Provenance: where every fact came from |
-| drafts | id, company\_id, person\_id, subject, opener, body, evidence\_ids (array of sources ids), prompt\_version, model, status (draft / needs\_review / approved / rejected / sent), created\_at, updated\_at | Email drafts for Joe; Foreman never sends |
+| drafts | id, company\_id, person\_id, subject, opener, body, evidence\_ids (array of sources ids), prompt\_version, model, status (draft / needs\_review / approved / rejected / sent), created\_at, updated\_at | Email drafts for Joe; sent from the dashboard or by automatic sending |
 
 **Queue pattern.** Workers claim jobs with `SELECT ... FOR UPDATE SKIP LOCKED` on `companies.status`, so several workers can run at once without Redis. Stale locks older than 15 minutes are released.
 
@@ -153,8 +155,8 @@ v0 is next. Nothing gets built past v1 until Joe is actually using the leads.
 | --- | --- | --- |
 | Catch-all domains (Workspace, M365) can't be verified | Lower verified-email rate | Mark "unverifiable", rank by pattern likelihood, lean on phone |
 | License and BBB sites change layout or block bots | Public-records stage breaks | Pluggable modules, slow rate, fail soft so the pipeline continues |
-| Claude picks the wrong decision maker | Joe emails an office manager | Evidence quotes + confidence score; Joe reviews before sending |
-| A draft states something untrue | Joe sends a wrong or creepy email | Evidence-only prompt, validation pass, `needs_review` on failure; Joe approves every draft |
+| Claude picks the wrong decision maker | Joe emails an office manager | Evidence quotes + confidence score; Joe reviews before sending, and automatic sending needs a validated draft to the verified best email |
+| A draft states something untrue | Joe sends a wrong or creepy email | Evidence-only prompt, validation pass, `needs_review` on failure, and `needs_review` drafts are never sent automatically |
 | Cold-email deliverability | Domain gets flagged | Secondary domain, warmup, low daily volume |
 | Scope creep into a SaaS | Time pulled from paying work | Stay internal until outreach books calls |
 

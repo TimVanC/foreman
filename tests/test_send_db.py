@@ -1,0 +1,233 @@
+"""Automatic sending against a real Postgres (same throwaway schema as test_pipeline_db)."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+
+import pytest
+
+from foreman.clients.zoho import MailError, MailRejected, MailUnknown
+from foreman.stages import send
+from foreman.stages.input import CompanyIn, ingest
+
+from .conftest import TEST_DB_URL
+
+pytestmark = pytest.mark.skipif(not TEST_DB_URL, reason="TEST_DATABASE_URL not set")
+
+FRIDAY_10AM = datetime(2026, 12, 11, 15, 0, tzinfo=UTC)   # New York
+FRIDAY_8PM = datetime(2026, 12, 12, 1, 0, tzinfo=UTC)
+
+
+class FakeMailer:
+    def __init__(self, fail: Exception | None = None):
+        self.sent: list[tuple[str, str, str]] = []
+        self.fail = fail
+
+    def send(self, sender, to, subject, text):
+        if self.fail:
+            raise self.fail
+        assert sender["from_address"] == "joe@vanhaus.test"
+        self.sent.append((to, subject, text))
+        return f"m{len(self.sent)}"
+
+
+def lead(conn, n: int, *, status="draft", verification="valid", created="now()") -> int:
+    """A done company with a main contact, a best email and one draft. Returns the draft id."""
+    domain = f"shop{n}.test"
+    ingest(conn, [CompanyIn(website=f"https://{domain}", name=f"Shop {n}", trade="HVAC",
+                            state="NJ")])
+    cid = conn.execute("UPDATE companies SET status='done' WHERE domain=%s RETURNING id",
+                       (domain,)).fetchone()["id"]
+    pid = conn.execute(
+        "INSERT INTO people (company_id, full_name, role, is_primary, is_decision_maker,"
+        " decision_maker_score) VALUES (%s, 'Mike Kowalski', 'Owner', true, true, 0.9)"
+        " RETURNING id", (cid,)).fetchone()["id"]
+    eid = conn.execute(
+        "INSERT INTO contacts (company_id, person_id, type, value, origin, verification_status,"
+        " is_best) VALUES (%s, %s, 'email', %s, 'scraped', %s, true) RETURNING id",
+        (cid, pid, f"mike@{domain}", verification)).fetchone()["id"]
+    did = conn.execute(
+        "INSERT INTO drafts (company_id, person_id, contact_id, subject, opener, body, signature,"
+        f" prompt_version, model, status, created_at) VALUES (%s, %s, %s, %s, 'o', 'Hi Mike,',"
+        f" 'Joe', 'v', 'm', %s, {created}) RETURNING id",
+        (cid, pid, eid, f"subject {n}", status)).fetchone()["id"]
+    conn.commit()
+    return did
+
+
+def turn_on(conn, **over) -> None:
+    conn.execute(
+        "INSERT INTO mail_senders (username, data_center, from_address, account_id, client_id,"
+        " client_secret_enc, refresh_token_enc) VALUES ('joe', 'com', 'joe@vanhaus.test', '1',"
+        " 'c', 'x', 'x') ON CONFLICT DO NOTHING")
+    conn.execute("UPDATE auto_send SET enabled=true, username='joe',"
+                 " since=now() - interval '1 hour'")
+    for k, v in over.items():
+        conn.execute(f"UPDATE auto_send SET {k}=%s", (v,))
+    conn.commit()
+
+
+def go(conn, mailer, when=FRIDAY_10AM, **kw):
+    naps: list[float] = []
+    stats = send.run(conn, mailer=mailer, now=lambda: when, sleep=naps.append, **kw)
+    return stats, naps
+
+
+def status(conn, draft_id) -> str:
+    return conn.execute("SELECT status FROM drafts WHERE id=%s", (draft_id,)).fetchone()["status"]
+
+
+def test_off_by_default_sends_nothing(conn):
+    lead(conn, 1)
+    mailer = FakeMailer()
+    stats, _ = go(conn, mailer)
+    assert stats.stopped == "off" and mailer.sent == []
+
+
+def test_sends_validated_drafts_to_verified_emails_only(conn):
+    ok = lead(conn, 1)
+    flagged = lead(conn, 2, status="needs_review")
+    catch_all = lead(conn, 3, verification="unverifiable")
+    unchecked = lead(conn, 4, verification="unknown")
+    older = lead(conn, 5, created="now() - interval '2 days'")  # written before it was on
+    retargeted = lead(conn, 6)
+    conn.execute("UPDATE drafts SET to_email='someone@else.test' WHERE id=%s", (retargeted,))
+    opted_out = lead(conn, 7)
+    conn.execute("UPDATE contacts SET suppressed=true WHERE value='mike@shop7.test'")
+    not_primary = lead(conn, 8)
+    conn.execute("UPDATE people SET is_primary=false WHERE company_id="
+                 "(SELECT company_id FROM drafts WHERE id=%s)", (not_primary,))
+    turn_on(conn)
+
+    mailer = FakeMailer()
+    stats, _ = go(conn, mailer, max_sends=10)
+    assert mailer.sent == [("mike@shop1.test", "subject 1", "Hi Mike,\nJoe")]
+    assert stats.sent == 1 and stats.stopped == "nothing waiting"
+    d = conn.execute("SELECT * FROM drafts WHERE id=%s", (ok,)).fetchone()
+    assert (d["status"], d["sent_to"], d["sent_from"], d["sent_by"], d["sent_auto"]) == \
+        ("sent", "mike@shop1.test", "joe@vanhaus.test", "joe", True)
+    assert d["provider_message_id"] == "m1" and d["sending_at"] is None
+    for other, expected in [(flagged, "needs_review"), (catch_all, "draft"), (unchecked, "draft"),
+                            (older, "draft"), (retargeted, "draft"), (opted_out, "draft"),
+                            (not_primary, "draft")]:
+        assert status(conn, other) == expected
+    assert conn.execute("SELECT running_at FROM auto_send").fetchone()["running_at"] is None
+
+    # Nothing goes twice, and the same address at another company is never emailed again.
+    dupe = lead(conn, 9)
+    conn.execute("UPDATE contacts SET value='mike@shop1.test' WHERE value='mike@shop9.test'")
+    conn.commit()
+    stats, _ = go(conn, mailer, max_sends=10)
+    assert stats.sent == 0 and len(mailer.sent) == 1 and status(conn, dupe) == "draft"
+
+
+def test_daily_cap_counts_everything_sent_from_the_mailbox_today(conn):
+    first, second, third = lead(conn, 1), lead(conn, 2), lead(conn, 3)
+    turn_on(conn, daily_cap=2, gap_seconds=30)
+    # Joe already sent one by hand earlier today (and one yesterday, which doesn't count).
+    for n, when in [(4, FRIDAY_10AM.replace(hour=14, minute=5)),
+                    (5, FRIDAY_10AM.replace(day=10))]:
+        d = lead(conn, n)
+        conn.execute("UPDATE drafts SET status='sent', sent_at=%s, sent_from='joe@vanhaus.test',"
+                     " sent_to=%s WHERE id=%s", (when, f"mike@shop{n}.test", d))
+    conn.commit()
+    mailer = FakeMailer()
+    stats, _ = go(conn, mailer, max_sends=10)
+    assert stats.sent == 1 and stats.stopped == "daily cap of 2 reached"
+    assert [status(conn, d) for d in (first, second, third)] == ["sent", "draft", "draft"]
+
+
+def test_waits_between_emails_and_stops_after_two_a_run(conn):
+    for n in (1, 2, 3):
+        lead(conn, n)
+    turn_on(conn)
+    mailer = FakeMailer()
+    stats, naps = go(conn, mailer)
+    assert stats.sent == 2 and len(mailer.sent) == 2
+    assert len(naps) == 1 and 110 < naps[0] <= 120   # the gap before the second email
+    # The next run starts right after: it waits out the gap first too.
+    stats, naps = go(conn, mailer)
+    assert len(naps) >= 1 and stats.sent >= 1
+
+
+def test_only_during_business_hours(conn):
+    d = lead(conn, 1)
+    turn_on(conn)
+    mailer = FakeMailer()
+    stats, _ = go(conn, mailer, when=FRIDAY_8PM)
+    assert stats.stopped == "outside sending hours" and mailer.sent == []
+    assert status(conn, d) == "draft"
+    assert conn.execute("SELECT last_run_at FROM auto_send").fetchone()["last_run_at"] is not None
+
+
+def test_a_failure_pauses_sending_until_someone_resumes(conn):
+    first, second = lead(conn, 1), lead(conn, 2)
+    turn_on(conn)
+    stats, _ = go(conn, FakeMailer(fail=MailError("Zoho wouldn't renew access (invalid_code).")))
+    assert stats.sent == 0 and stats.stopped == "paused"
+    row = conn.execute("SELECT * FROM auto_send").fetchone()
+    assert "invalid_code" in row["paused_reason"] and row["running_at"] is None
+    d = conn.execute("SELECT * FROM drafts WHERE id=%s", (first,)).fetchone()
+    assert d["status"] == "draft" and d["sending_at"] is None and "invalid_code" in d["send_error"]
+
+    mailer = FakeMailer()
+    stats, _ = go(conn, mailer)
+    assert stats.stopped == "paused" and mailer.sent == []
+
+    conn.execute("UPDATE auto_send SET paused_reason=NULL, paused_at=NULL")  # Resume in Settings
+    conn.commit()
+    stats, _ = go(conn, mailer)
+    assert stats.sent == 2 and status(conn, first) == status(conn, second) == "sent"
+
+
+def test_refused_email_goes_back_for_review(conn):
+    d = lead(conn, 1)
+    turn_on(conn)
+    go(conn, FakeMailer(fail=MailRejected("Zoho didn't send the email: Invalid recipient")))
+    row = conn.execute("SELECT * FROM drafts WHERE id=%s", (d,)).fetchone()
+    assert row["status"] == "needs_review" and "Invalid recipient" in row["review_notes"]
+    assert "shop1.test" in conn.execute("SELECT paused_reason FROM auto_send").fetchone()[
+        "paused_reason"]
+
+
+@pytest.mark.parametrize("failure", [MailUnknown("Zoho Mail didn't answer (ReadTimeout)."),
+                                     ValueError("boom")])
+def test_unknown_outcome_is_never_sent_again_automatically(conn, failure):
+    d = lead(conn, 1)
+    turn_on(conn)
+    stats, _ = go(conn, FakeMailer(fail=failure))
+    assert stats.stopped == "paused"
+    assert "Not sure whether" in conn.execute(
+        "SELECT paused_reason FROM auto_send").fetchone()["paused_reason"]
+    conn.execute("UPDATE auto_send SET paused_reason=NULL")
+    conn.commit()
+    mailer = FakeMailer()
+    stats, _ = go(conn, mailer)
+    assert mailer.sent == [] and stats.stopped == "nothing waiting" and status(conn, d) == "draft"
+
+
+def test_one_worker_sends_at_a_time(conn):
+    lead(conn, 1)
+    turn_on(conn)
+    conn.execute("UPDATE auto_send SET running_at=now()")
+    conn.commit()
+    mailer = FakeMailer()
+    stats, _ = go(conn, mailer)
+    assert stats.stopped == "another worker is sending" and mailer.sent == []
+    conn.execute("UPDATE auto_send SET running_at=now() - interval '20 minutes'")  # it crashed
+    conn.commit()
+    stats, _ = go(conn, mailer)
+    assert stats.sent == 1
+
+
+def test_no_secret_on_this_worker_sends_nothing(conn, monkeypatch):
+    lead(conn, 1)
+    turn_on(conn)
+    monkeypatch.delenv("MAIL_SECRET", raising=False)
+    monkeypatch.delenv("SESSION_SECRET", raising=False)
+    from foreman.config import get_settings
+
+    get_settings.cache_clear()
+    stats = send.run(conn, now=lambda: FRIDAY_10AM)
+    assert stats.sent == 0 and "MAIL_SECRET" in stats.stopped
+    assert conn.execute("SELECT last_run_at FROM auto_send").fetchone()["last_run_at"] is None

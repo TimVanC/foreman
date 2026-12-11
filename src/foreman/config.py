@@ -23,6 +23,7 @@ class Settings:
     google_places_api_key: str = ""
     millionverifier_api_key: str = ""
     hunter_api_key: str = ""
+    mail_secret: str = ""  # the dashboard's MAIL_SECRET (or SESSION_SECRET); needed to send
     user_agent: str = "ForemanBot/0.1 (+https://vanhaus.dev/foreman)"
     data_dir: Path = ROOT / "data"
     max_pages: int = 10
@@ -56,6 +57,7 @@ def get_settings() -> Settings:
         google_places_api_key=_env("GOOGLE_PLACES_API_KEY"),
         millionverifier_api_key=_env("MILLIONVERIFIER_API_KEY"),
         hunter_api_key=_env("HUNTER_API_KEY"),
+        mail_secret=_env("MAIL_SECRET") or _env("SESSION_SECRET"),
         user_agent=_env("FOREMAN_USER_AGENT", Settings.user_agent),
         data_dir=data_dir,
         max_pages=int(_env("FOREMAN_MAX_PAGES", "10")),
