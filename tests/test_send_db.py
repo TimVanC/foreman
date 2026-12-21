@@ -437,3 +437,14 @@ def test_queue_keeps_drafts_when_zoho_cant_be_reached(conn):
     assert stats.sent == 0 and "token expired" in stats.stopped
     row = conn.execute("SELECT queued_at, sending_at FROM drafts").fetchone()
     assert row["queued_at"] is not None and row["sending_at"] is None
+
+
+def test_queue_uses_the_gap_picked_in_the_dashboard(conn):
+    turn_on(conn, queue_gap_seconds=180)
+    queue_up(conn, lead(conn, 1), lead(conn, 2), lead(conn, 3))
+    stats, elapsed = drain(conn, FakeMailer())
+    assert stats.sent == 3 and elapsed == 360
+    conn.execute("UPDATE auto_send SET queue_gap_seconds=5")  # never closer than a minute
+    queue_up(conn, lead(conn, 4))
+    stats, elapsed = drain(conn, FakeMailer(), start=FRIDAY_10AM.replace(minute=6))
+    assert stats.sent == 1 and elapsed == 60

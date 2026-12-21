@@ -42,11 +42,13 @@ export function PickDraft({ draftId, label }: { draftId: number; label: string }
 }
 
 /**
- * The bar above the leads table: how many are picked, and a button that queues them to go out
- * one every five minutes. Also says how many are already queued, with a way to cancel them.
+ * The bar above the leads table: how many are picked, how far apart they go out, and a button
+ * that queues them. Also says how many are already queued, with a way to cancel them.
  */
-export function BulkSendBar({ queued }: { queued: number }) {
+export function BulkSendBar({ queued, gapSeconds }: { queued: number; gapSeconds: number }) {
   const [count, setCount] = useState(0);
+  const [gap, setGap] = useState(gapSeconds);
+  const every = gap / 60;
   const [result, action, pending] = useActionState<FormState, FormData>(queueDrafts, {});
   const [cancelResult, cancel, cancelling] = useActionState<FormState, FormData>(unqueueDrafts, {});
 
@@ -74,7 +76,7 @@ export function BulkSendBar({ queued }: { queued: number }) {
         onSubmit={(e) => {
           if ((e.nativeEvent as SubmitEvent).submitter?.dataset.cancel) return; // confirmed on click
           const n = checked();
-          if (!window.confirm(`Send ${n} ${n === 1 ? "email" : "emails"} from your mailbox, one every 5 minutes?`)) {
+          if (!window.confirm(`Send ${n} ${n === 1 ? "email" : "emails"} from your mailbox, one every ${every} minutes?`)) {
             e.preventDefault();
           }
         }}
@@ -90,7 +92,7 @@ export function BulkSendBar({ queued }: { queued: number }) {
           {queued > 0 && (
             <span className="muted">
               {" "}
-              · {queued} queued, going out one every 5 minutes (weekdays, sending hours)
+              · {queued} queued, going out one every {gapSeconds / 60} minutes (weekdays, sending hours)
             </span>
           )}
         </span>
@@ -102,8 +104,18 @@ export function BulkSendBar({ queued }: { queued: number }) {
             Cancel queue
           </button>
         )}
+        <label className="muted" style={{ display: "flex", alignItems: "center", gap: 6 }}>
+          One every
+          <select className="select sm" name="gap" value={gap} onChange={(e) => setGap(Number(e.target.value))}
+            title="Applies to everything queued, including emails already waiting">
+            <option value={120}>2 min</option>
+            <option value={180}>3 min</option>
+            <option value={300}>5 min</option>
+            <option value={600}>10 min</option>
+          </select>
+        </label>
         <button className="btn sm" type="submit" disabled={pending || count === 0}>
-          {pending ? "Queuing…" : count ? `Send ${count}, 5 min apart` : "Send selected"}
+          {pending ? "Queuing…" : count ? `Send ${count}` : "Send selected"}
         </button>
       </form>
       {last.ok && <div className="banner ok compact" style={{ margin: "0 0 12px" }}>{last.ok}</div>}

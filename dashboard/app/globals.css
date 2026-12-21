@@ -206,6 +206,7 @@ table.data td.col-reach .mono { overflow-wrap: anywhere; }
 .col-pick input { width: 16px; height: 16px; cursor: pointer; vertical-align: middle; }
 .bulk-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 14px; border-bottom: 1px solid var(--line); font-size: 13.5px; }
 .bulk-bar .grow { flex: 1; min-width: 200px; }
+.bulk-bar .select.sm { height: 30px; font-size: 13px; padding-left: 8px; padding-right: 28px; width: auto; }
 .cell-title { font-weight: 600; color: var(--ink); }
 .cell-title:hover { color: var(--brand); }
 .cell-sub { color: var(--muted); font-size: 12.5px; margin-top: 2px; }

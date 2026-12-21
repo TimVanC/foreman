@@ -318,9 +318,12 @@ export async function setAutoSend(_prev: FormState, formData: FormData): Promise
   return { ok: "Saved.", at: Date.now() };
 }
 
+/** How far apart queued drafts can go out, in seconds (the bulk-send bar's choices). */
+const QUEUE_GAPS = [120, 180, 300, 600];
+
 /**
- * Leads: queue the selected drafts to be sent from the signed-in user's mailbox, one every five
- * minutes, by the worker. The same rules as the Send button are checked now and again by the
+ * Leads: queue the selected drafts to be sent from the signed-in user's mailbox, one per chosen
+ * gap (it applies to everything queued), by the worker. The same rules as the Send button are checked now and again by the
  * worker right before each email goes out.
  */
 export async function queueDrafts(_prev: FormState, formData: FormData): Promise<FormState> {
@@ -328,6 +331,9 @@ export async function queueDrafts(_prev: FormState, formData: FormData): Promise
   const ids = [...new Set(formData.getAll("draft").map(Number).filter((n) => Number.isInteger(n) && n > 0))];
   if (ids.length === 0) return { error: "Select at least one draft.", at: Date.now() };
   if (!(await senderFor(user))) return { error: "Connect your Zoho Mail mailbox in Settings first.", at: Date.now() };
+  const gap = Number(formData.get("gap") ?? 300);
+  if (!QUEUE_GAPS.includes(gap)) return { error: "Pick how far apart the emails go out.", at: Date.now() };
+  await sql`UPDATE auto_send SET queue_gap_seconds = ${gap}`;
 
   const rows = (await sql`
     SELECT d.id, d.status, d.sent_at, d.sending_at, d.queued_at, co.domain AS company_domain,
@@ -364,9 +370,10 @@ export async function queueDrafts(_prev: FormState, formData: FormData): Promise
     else skipped.push(`${name} (being sent right now)`);
   }
   revalidatePath("/", "layout");
-  const minutes = Math.max(0, queued - 1) * 5;
+  const every = gap / 60;
+  const minutes = Math.max(0, queued - 1) * every;
   const ok = queued
-    ? `Queued ${queued} ${queued === 1 ? "email" : "emails"}: one goes out every 5 minutes during sending hours` +
+    ? `Queued ${queued} ${queued === 1 ? "email" : "emails"}: one goes out every ${every} minutes during sending hours` +
       (queued > 1 ? ` (about ${minutes} minutes for all of them)` : "") + "."
     : undefined;
   const error = skipped.length

@@ -76,7 +76,12 @@ export default async function LeadsPage({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const f = parseFilters(await searchParams);
-  const [all, o] = await Promise.all([allLeads(f), overview()]);
+  const [all, o, gapRows] = await Promise.all([
+    allLeads(f),
+    overview(),
+    sql`SELECT queue_gap_seconds FROM auto_send`,
+  ]);
+  const gapSeconds = Number(gapRows[0]?.queue_gap_seconds ?? 300);
   const counts = Object.fromEntries(TABS.map((t) => [t.view, all.filter((r) => inView(r, t.view)).length]));
   const rows = all.filter((r) => inView(r, f.view));
   const pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
@@ -229,7 +234,7 @@ export default async function LeadsPage({
             ))}
           </div>
           <div className="bulk-send">
-            <BulkSendBar queued={queued} />
+            <BulkSendBar queued={queued} gapSeconds={gapSeconds} />
           </div>
           <div className="table-wrap leads-table">
             <table className="data">

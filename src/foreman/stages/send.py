@@ -30,7 +30,8 @@ log = logging.getLogger(__name__)
 
 MAX_PER_RUN = 2          # automatic sends per worker run
 LEASE_MINUTES = 15
-QUEUE_GAP_SECONDS = 300  # drafts queued by hand go out one every five minutes
+QUEUE_GAP_SECONDS = 300  # default gap between drafts queued by hand (auto_send.queue_gap_seconds)
+MIN_QUEUE_GAP_SECONDS = 60
 QUEUE_RUN_SECONDS = 25 * 60  # the worker runs every 30 minutes; the next run carries on
 QUEUE_LEASE_MINUTES = 35
 
@@ -299,9 +300,9 @@ def send_queued(conn: Conn, *, mailer: Mailer | None = None,
                 sleep: Callable[[float], None] = time.sleep,
                 monotonic: Callable[[], float] = time.monotonic,
                 budget_seconds: float = QUEUE_RUN_SECONDS) -> QueueStats:
-    """Send the drafts people queued in the dashboard, oldest first, one every five minutes
-    (counting any email from the same mailbox), inside the sending hours. Keeps going for up
-    to `budget_seconds`; the next worker run picks up the rest."""
+    """Send the drafts people queued in the dashboard, oldest first, one per chosen gap (five
+    minutes unless changed; counting any email from the same mailbox), inside the sending
+    hours. Keeps going for up to `budget_seconds`; the next worker run picks up the rest."""
     now = now or (lambda: datetime.now(UTC))
     stats = QueueStats()
     started = monotonic()
@@ -347,7 +348,8 @@ def _work_queue(conn: Conn, mailer: Mailer, now: Callable[[], datetime],
             stats.stopped = "run time used up; the next run carries on"
             return
         hours = conn.execute(
-            "SELECT timezone, start_hour, end_hour, weekdays_only FROM auto_send").fetchone()
+            "SELECT timezone, start_hour, end_hour, weekdays_only, queue_gap_seconds"
+            " FROM auto_send").fetchone()
         if hours is None or not in_window(hours, now()):
             conn.commit()
             stats.stopped = "outside sending hours"
@@ -374,7 +376,8 @@ def _work_queue(conn: Conn, mailer: Mailer, now: Callable[[], datetime],
             "SELECT extract(epoch FROM %s - max(sent_at)) AS since FROM drafts"
             " WHERE lower(sent_from) = lower(%s)", (now(), sender["from_address"])).fetchone()
         conn.commit()
-        wait = 0.0 if last["since"] is None else QUEUE_GAP_SECONDS - float(last["since"])
+        gap = max(MIN_QUEUE_GAP_SECONDS, hours["queue_gap_seconds"] or QUEUE_GAP_SECONDS)
+        wait = 0.0 if last["since"] is None else gap - float(last["since"])
         if wait > 0:
             if elapsed + wait > budget:
                 stats.stopped = "next one is due after this run; the next run sends it"
