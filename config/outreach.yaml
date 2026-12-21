@@ -7,7 +7,7 @@
 # replaced, so nothing with a placeholder can be exported as ready to send.
 
 sender_name: "Joe Chiusano"
-sender_title: "Partner, Business Development"
+sender_title: "Co-Founder, Head of Business Development"
 company_name: "VanHaus"
 
 # What VanHaus offers trade owners, in one or two plain sentences. The draft paraphrases
@@ -23,7 +23,7 @@ call_to_action: "a free 20-minute discovery call"
 # Appended to the body by Foreman, not written by the model.
 signature: |
   Joe Chiusano
-  Partner, Business Development, VanHaus
+  Co-Founder, Head of Business Development, VanHaus
 
 # Drafts are only written when the primary contact's decision_maker_score is at least this.
 # 0.6 = medium confidence, 0.85 = high.

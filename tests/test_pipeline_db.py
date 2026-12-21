@@ -171,7 +171,8 @@ def test_full_pipeline(conn, monkeypatch):
     assert d["person_id"] == mike["id"] and set(d["evidence_ids"]) <= ev_ids
     assert d["status"] == "draft", d["review_notes"]
     assert rows[0]["subject"] == "estimates" and rows[0]["draft_status"] == "draft"
-    assert rows[0]["body"].endswith("Joe Chiusano\nPartner, Business Development, VanHaus")
+    assert rows[0]["body"].endswith(
+        "Joe Chiusano\nCo-Founder, Head of Business Development, VanHaus")
     assert drafter.calls == 1
 
     # Suppression: the contact disappears from the export and stays suppressed on re-run.
