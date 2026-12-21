@@ -303,3 +303,137 @@ def test_a_lead_marked_as_contacted_is_never_queued(conn):
     assert len(send.queue(conn, long_ago)) == 1
     conn.execute("UPDATE companies SET contacted_at = now(), contacted_by = 'joe'")
     assert send.queue(conn, long_ago) == []
+
+
+# ---------------------------------------------------------------- drafts queued by hand
+
+def queue_up(conn, *draft_ids, by="joe") -> None:
+    for d in draft_ids:
+        conn.execute("UPDATE drafts SET queued_at=clock_timestamp(), queued_by=%s WHERE id=%s",
+                     (by, d))
+    conn.commit()
+
+
+def drain(conn, mailer, start=FRIDAY_10AM, budget=send.QUEUE_RUN_SECONDS):
+    """Run the queue with a fake clock that sleeping moves forward."""
+    from datetime import timedelta
+
+    clock = [0.0]
+    stats = send.send_queued(conn, mailer=mailer,
+                             now=lambda: start + timedelta(seconds=clock[0]),
+                             sleep=lambda s: clock.__setitem__(0, clock[0] + s),
+                             monotonic=lambda: clock[0], budget_seconds=budget)
+    return stats, clock[0]
+
+
+def test_queued_drafts_go_out_five_minutes_apart_without_verification(conn):
+    turn_on(conn, enabled=False)  # automatic sending can be off: these were picked by hand
+    a = lead(conn, 1, verification="unknown")
+    b = lead(conn, 2, verification="unverifiable")
+    c = lead(conn, 3, status="approved")
+    untouched = lead(conn, 4)
+    queue_up(conn, b, a, c)
+
+    mailer = FakeMailer()
+    stats, elapsed = drain(conn, mailer)
+    assert [m[0] for m in mailer.sent] == ["mike@shop2.test", "mike@shop1.test", "mike@shop3.test"]
+    assert (stats.sent, stats.stopped) == (3, "nothing queued") and elapsed == 600
+    rows = conn.execute("SELECT id, status, sent_at, sent_by, sent_auto, queued_at FROM drafts"
+                        " WHERE id = ANY(%s) ORDER BY sent_at", ([a, b, c],)).fetchall()
+    assert [r["id"] for r in rows] == [b, a, c]
+    assert all(r["status"] == "sent" and r["sent_by"] == "joe" and r["sent_auto"] is False
+               and r["queued_at"] is None for r in rows)
+    gaps = [(rows[i + 1]["sent_at"] - rows[i]["sent_at"]).total_seconds() for i in range(2)]
+    assert gaps == [300, 300]
+    assert status(conn, untouched) == "draft"
+    assert conn.execute("SELECT queue_running_at FROM auto_send").fetchone()[
+        "queue_running_at"] is None
+
+
+def test_queue_stops_at_the_run_budget_and_the_next_run_carries_on(conn):
+    turn_on(conn)
+    ids = [lead(conn, n) for n in range(1, 5)]
+    queue_up(conn, *ids)
+    mailer = FakeMailer()
+    stats, _ = drain(conn, mailer, budget=700)  # room for sends at 0, 300 and 600
+    assert stats.sent == 3 and "next run" in stats.stopped
+    later = FRIDAY_10AM.replace(minute=30)
+    stats, _ = drain(conn, mailer, start=later)
+    assert stats.sent == 1 and len(mailer.sent) == 4
+
+
+def test_queue_waits_for_the_gap_after_any_email_from_the_mailbox(conn):
+    turn_on(conn)
+    done = lead(conn, 1)
+    conn.execute("UPDATE drafts SET status='sent', sent_at=%s, sent_from='joe@vanhaus.test',"
+                 " sent_to='mike@shop1.test' WHERE id=%s",
+                 (FRIDAY_10AM.replace(minute=58, hour=14), done))
+    queue_up(conn, lead(conn, 2))
+    mailer = FakeMailer()
+    stats, elapsed = drain(conn, mailer)
+    assert stats.sent == 1 and elapsed == 180  # sent by hand two minutes earlier
+
+
+def test_queue_only_inside_sending_hours(conn):
+    turn_on(conn)
+    queue_up(conn, lead(conn, 1))
+    mailer = FakeMailer()
+    stats, _ = drain(conn, mailer, start=FRIDAY_8PM)
+    assert stats.sent == 0 and stats.stopped == "outside sending hours"
+    assert conn.execute("SELECT count(*) AS n FROM drafts WHERE queued_at IS NOT NULL"
+                        ).fetchone()["n"] == 1
+
+
+def test_queue_takes_out_what_must_not_be_sent(conn):
+    turn_on(conn)
+    review = lead(conn, 1, status="needs_review")
+    opted_out = lead(conn, 2)
+    conn.execute("UPDATE contacts SET suppressed=true WHERE value='mike@shop2.test'")
+    blocked = lead(conn, 3)
+    conn.execute("INSERT INTO blocked_domains (domain) VALUES ('shop3.test')")
+    emailed = lead(conn, 4)
+    conn.execute("UPDATE drafts SET sent_to='mike@shop4.test' WHERE id=%s", (lead(conn, 5),))
+    contacted = lead(conn, 6)
+    conn.execute("UPDATE companies SET contacted_at=now() WHERE domain='shop6.test'")
+    stranger = lead(conn, 7)
+    ok = lead(conn, 8)
+    queue_up(conn, review, opted_out, blocked, emailed, contacted)
+    queue_up(conn, stranger, by="nobody")
+    queue_up(conn, ok)
+
+    mailer = FakeMailer()
+    stats, _ = drain(conn, mailer)
+    assert [m[0] for m in mailer.sent] == ["mike@shop8.test"]
+    assert (stats.sent, stats.skipped) == (1, 6)
+    errors = {r["id"]: r["send_error"] for r in conn.execute(
+        "SELECT id, send_error FROM drafts WHERE id = ANY(%s)",
+        ([review, opted_out, blocked, emailed, contacted, stranger],)).fetchall()}
+    assert all(e and e.startswith("It was taken out of the queue") for e in errors.values())
+    assert "isn't connected" in errors[stranger]
+
+
+def test_queue_refused_email_is_taken_out_and_the_rest_continue(conn):
+    turn_on(conn)
+    queue_up(conn, lead(conn, 1))
+
+    class Refuses(FakeMailer):
+        def send(self, sender, to, subject, text):
+            if to == "mike@shop1.test":
+                raise MailRejected("mailbox full")
+            return super().send(sender, to, subject, text)
+
+    mailer = Refuses()
+    stats, _ = drain(conn, mailer)
+    assert stats.skipped == 1 and stats.sent == 0
+    row = conn.execute("SELECT queued_at, sending_at, send_error, status FROM drafts").fetchone()
+    assert row["queued_at"] is None and row["sending_at"] is None
+    assert "mailbox full" in row["send_error"] and row["status"] == "draft"
+
+
+def test_queue_keeps_drafts_when_zoho_cant_be_reached(conn):
+    turn_on(conn)
+    queue_up(conn, lead(conn, 1))
+    stats, _ = drain(conn, FakeMailer(fail=MailError("token expired")))
+    assert stats.sent == 0 and "token expired" in stats.stopped
+    row = conn.execute("SELECT queued_at, sending_at FROM drafts").fetchone()
+    assert row["queued_at"] is not None and row["sending_at"] is None

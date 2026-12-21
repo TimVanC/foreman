@@ -89,6 +89,8 @@ export type Lead = {
   source_urls: string[] | null;
   draft_id: number | null;
   draft_status: string | null;
+  /** Picked in a bulk send and waiting for the worker. */
+  draft_queued: boolean;
   subject: string | null;
   opener: string | null;
   body: string | null;
@@ -109,7 +111,7 @@ export async function allLeads(f: Filters): Promise<Lead[]> {
              WHERE s.source_url IS NOT NULL AND (
                    (s.entity_type = 'person' AND s.entity_id = p.id)
                 OR (s.entity_type = 'contact' AND s.entity_id = e.id))) AS source_urls,
-           d.id AS draft_id, d.status AS draft_status, d.subject, d.opener, d.body, d.signature
+           d.id AS draft_id, d.status AS draft_status, (d.queued_at IS NOT NULL) AS draft_queued, d.subject, d.opener, d.body, d.signature
       FROM companies c
       LEFT JOIN LATERAL (SELECT * FROM drafts WHERE company_id = c.id ORDER BY id DESC LIMIT 1) d ON true
       LEFT JOIN people p ON p.company_id = c.id AND p.is_primary

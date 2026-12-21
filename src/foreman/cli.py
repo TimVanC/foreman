@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import sys
+import threading
 from datetime import datetime
 from pathlib import Path
 from typing import Annotated
@@ -77,6 +78,9 @@ def run(
         if companies:
             s = input_stage.ingest(conn, companies)
             console.print(f"input: {s.inserted} new, {s.merged} already known, {s.skipped} skipped")
+    # Drafts queued by hand go out one every five minutes while the rest of the run works.
+    queued = threading.Thread(target=_send_queued, name="send-queue", daemon=True)
+    queued.start()
     searches = search_stage.run_queued()  # lead searches started from the dashboard
     if searches:
         console.print(f"searches: {searches} run")
@@ -88,6 +92,7 @@ def run(
     for err in stats.errors[:20]:
         console.print(f"  [red]failed[/red] {err}")
     _recheck()
+    queued.join()
     _auto_send()
     if not no_export:
         export(out=out or _default_export_path())
@@ -102,6 +107,19 @@ def _recheck() -> None:
         stats = recheck.run(conn)
     if stats is not None:
         console.print(f"email re-check: {stats.summary()}")
+
+
+def _send_queued() -> None:
+    """Send the drafts queued in the dashboard (own connection: runs in a thread)."""
+    try:
+        with db.connection() as conn:
+            stats = send_stage.send_queued(conn)
+    except Exception:
+        logging.getLogger(__name__).exception("queued sending failed")
+        return
+    if stats.stopped != "nothing queued" or stats.sent or stats.skipped:
+        console.print(f"queued sending: {stats.sent} sent, {stats.skipped} taken out"
+                      f" ({stats.stopped})")
 
 
 def _auto_send() -> None:

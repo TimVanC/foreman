@@ -10,6 +10,7 @@ import {
   IconPhone,
   IconPlus,
 } from "@/components/icons";
+import { BulkSendBar, PickDraft, SelectAll } from "@/components/bulk-send";
 import { LeadFilters } from "@/components/lead-filters";
 import { RowLink } from "@/components/row-link";
 import {
@@ -82,6 +83,9 @@ export default async function LeadsPage({
   const page = Math.min(f.page, pages);
   const shown = rows.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
   const draftsWaiting = counts.drafts;
+  const queued = all.filter((r) => r.draft_queued).length;
+  const pickable = (r: (typeof rows)[number]) =>
+    !!r.draft_id && !!r.email && !r.draft_queued && (r.draft_status === "draft" || r.draft_status === "approved");
   const exportQs = filterQuery(f);
 
   return (
@@ -224,10 +228,14 @@ export default async function LeadsPage({
               </Link>
             ))}
           </div>
+          <div className="bulk-send">
+            <BulkSendBar queued={queued} />
+          </div>
           <div className="table-wrap leads-table">
             <table className="data">
               <thead>
                 <tr>
+                  <th className="col-pick">{shown.some(pickable) && <SelectAll />}</th>
                   <th>Company</th>
                   <th title="Who runs the company, and how sure Foreman is about it">Owner or decision maker</th>
                   <th>Best email and phone</th>
@@ -237,6 +245,9 @@ export default async function LeadsPage({
               <tbody>
                 {shown.map((r) => (
                   <RowLink key={r.id} href={`/company/${r.id}`}>
+                    <td className="col-pick">
+                      {pickable(r) && <PickDraft draftId={r.draft_id!} label={r.name ?? r.domain} />}
+                    </td>
                     <td className="col-company">
                       <Link href={`/company/${r.id}`} className="cell-title">
                         {r.name ?? r.domain}
@@ -275,7 +286,11 @@ export default async function LeadsPage({
                     <td className="nowrap">
                       {r.draft_status ? (
                         <Link href={`/company/${r.id}#draft`}>
-                          <Badge tone={DRAFT_TONE[r.draft_status] ?? "gray"}>{DRAFT_LABEL[r.draft_status]}</Badge>
+                          {r.draft_queued ? (
+                            <Badge tone="info">Queued to send</Badge>
+                          ) : (
+                            <Badge tone={DRAFT_TONE[r.draft_status] ?? "gray"}>{DRAFT_LABEL[r.draft_status]}</Badge>
+                          )}
                         </Link>
                       ) : (
                         <span className="faint" title="Drafts are written when Foreman is confident about the owner and has their email">

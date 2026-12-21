@@ -9,7 +9,7 @@ export function RowLink({ href, children }: { href: string; children: React.Reac
     <tr
       className="row-link"
       onClick={(e) => {
-        if ((e.target as HTMLElement).closest("a, button, form")) return;
+        if ((e.target as HTMLElement).closest("a, button, form, input, label")) return;
         if (e.metaKey || e.ctrlKey) window.open(href, "_blank");
         else router.push(href);
       }}

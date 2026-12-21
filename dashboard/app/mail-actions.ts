@@ -317,3 +317,71 @@ export async function setAutoSend(_prev: FormState, formData: FormData): Promise
   revalidatePath("/", "layout");
   return { ok: "Saved.", at: Date.now() };
 }
+
+/**
+ * Leads: queue the selected drafts to be sent from the signed-in user's mailbox, one every five
+ * minutes, by the worker. The same rules as the Send button are checked now and again by the
+ * worker right before each email goes out.
+ */
+export async function queueDrafts(_prev: FormState, formData: FormData): Promise<FormState> {
+  const user = await currentUser();
+  const ids = [...new Set(formData.getAll("draft").map(Number).filter((n) => Number.isInteger(n) && n > 0))];
+  if (ids.length === 0) return { error: "Select at least one draft.", at: Date.now() };
+  if (!(await senderFor(user))) return { error: "Connect your Zoho Mail mailbox in Settings first.", at: Date.now() };
+
+  const rows = (await sql`
+    SELECT d.id, d.status, d.sent_at, d.sending_at, d.queued_at, co.domain AS company_domain,
+           coalesce(d.to_email, (SELECT value FROM contacts c WHERE c.company_id = d.company_id
+                                    AND c.type = 'email' AND c.is_best AND NOT c.suppressed LIMIT 1)) AS recipient
+      FROM drafts d JOIN companies co ON co.id = d.company_id
+     WHERE d.id = ANY(${ids})`) as {
+    id: number; status: string; sent_at: string | null; sending_at: string | null; queued_at: string | null;
+    company_domain: string | null; recipient: string | null;
+  }[];
+  const byId = new Map(rows.map((r) => [Number(r.id), r]));
+  const skipped: string[] = [];
+  let queued = 0;
+  for (const id of ids) {
+    const d = byId.get(id);
+    const name = d?.recipient ?? `draft ${id}`;
+    if (!d || d.sent_at || d.status === "sent") { skipped.push(`${name} (already sent)`); continue; }
+    if (d.queued_at) { skipped.push(`${name} (already queued)`); continue; }
+    if (!SENDABLE.includes(d.status)) { skipped.push(`${name} (needs approval first)`); continue; }
+    if (!d.recipient) { skipped.push(`draft ${id} (no email address)`); continue; }
+    const blocked = await refusal(d.recipient, d.company_domain);
+    if (blocked) { skipped.push(`${d.recipient} (never-email list)`); continue; }
+    const [bad] = await sql`
+      SELECT 1 FROM contacts WHERE lower(value) = lower(${d.recipient}) AND suppressed
+      UNION ALL
+      SELECT 1 FROM drafts WHERE lower(sent_to) = lower(${d.recipient}) LIMIT 1`;
+    if (bad) { skipped.push(`${d.recipient} (opted out or already emailed)`); continue; }
+    // clock_timestamp keeps the order they were picked in.
+    const done = await sql`
+      UPDATE drafts SET queued_at = clock_timestamp(), queued_by = ${user}, send_error = NULL
+       WHERE id = ${id} AND sent_at IS NULL AND sending_at IS NULL AND queued_at IS NULL
+      RETURNING id`;
+    if (done.length) queued++;
+    else skipped.push(`${name} (being sent right now)`);
+  }
+  revalidatePath("/", "layout");
+  const minutes = Math.max(0, queued - 1) * 5;
+  const ok = queued
+    ? `Queued ${queued} ${queued === 1 ? "email" : "emails"}: one goes out every 5 minutes during sending hours` +
+      (queued > 1 ? ` (about ${minutes} minutes for all of them)` : "") + "."
+    : undefined;
+  const error = skipped.length
+    ? `${skipped.length} not queued: ${skipped.slice(0, 5).join("; ")}${skipped.length > 5 ? "; …" : ""}`
+    : undefined;
+  return { ok, error, at: Date.now() };
+}
+
+/** Leads: take every draft the signed-in user queued and hasn't sent yet out of the queue. */
+export async function unqueueDrafts(_prev: FormState, _formData: FormData): Promise<FormState> {
+  const user = await currentUser();
+  const rows = await sql`
+    UPDATE drafts SET queued_at = NULL
+     WHERE queued_at IS NOT NULL AND queued_by = ${user} AND sent_at IS NULL AND sending_at IS NULL
+    RETURNING id`;
+  revalidatePath("/", "layout");
+  return { ok: `Took ${rows.length} ${rows.length === 1 ? "email" : "emails"} out of the queue.`, at: Date.now() };
+}

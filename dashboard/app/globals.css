@@ -202,6 +202,10 @@ table.data td.top { vertical-align: top; }
 table.data td.col-company { min-width: 180px; }
 table.data td.col-reach .mono { overflow-wrap: anywhere; }
 .leads-table table.data td { padding-left: 14px; padding-right: 14px; }
+.leads-table table.data th.col-pick, .leads-table table.data td.col-pick { width: 34px; padding-right: 0; }
+.col-pick input { width: 16px; height: 16px; cursor: pointer; vertical-align: middle; }
+.bulk-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 14px; border-bottom: 1px solid var(--line); font-size: 13.5px; }
+.bulk-bar .grow { flex: 1; min-width: 200px; }
 .cell-title { font-weight: 600; color: var(--ink); }
 .cell-title:hover { color: var(--brand); }
 .cell-sub { color: var(--muted); font-size: 12.5px; margin-top: 2px; }
@@ -451,7 +455,7 @@ table.data.stack { display: table; }
   .input, .select { font-size: 16px; height: 42px; } /* 16px stops iOS zooming into fields */
   .textarea { font-size: 16px; }
 
-  .table-wrap.leads-table { display: none; }
+  .table-wrap.leads-table, .bulk-send { display: none; }
   .lead-cards { display: block; }
   .pager { padding: 12px; }
 
