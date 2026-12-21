@@ -62,6 +62,24 @@ async function overview() {
   return { ...row, trades: uniq(opts.map((o) => o.trade)), counties: uniq(opts.map((o) => o.county)) };
 }
 
+type SendingHours = { timezone: string; start_hour: number; end_hour: number; weekdays_only: boolean };
+
+/** When queued emails can go out, if not right now (they only go inside the sending hours). */
+function sendingHoursNote(h: SendingHours): string | null {
+  const parts = new Intl.DateTimeFormat("en-US", { timeZone: h.timezone, weekday: "short", hour: "numeric", hourCycle: "h23" })
+    .formatToParts(new Date());
+  const hour = Number(parts.find((p) => p.type === "hour")?.value ?? 0);
+  const day = parts.find((p) => p.type === "weekday")?.value ?? "";
+  const weekend = day === "Sat" || day === "Sun";
+  if (!(h.weekdays_only && weekend) && hour >= h.start_hour && hour < h.end_hour) return null;
+  const at = `${h.start_hour % 12 || 12}:00 ${h.start_hour < 12 ? "AM" : "PM"}`;
+  let nextDay = "tomorrow";
+  if (hour < h.start_hour && !(h.weekdays_only && weekend)) nextDay = "today";
+  else if (h.weekdays_only && (day === "Fri" || day === "Sat")) nextDay = "Monday";
+  const zone = h.timezone.split("/").pop()?.replace("_", " ");
+  return `Outside sending hours: they start at ${at} ${nextDay} (${zone} time).`;
+}
+
 function pct(n: number, d: number) {
   return d ? Math.round((100 * n) / d) : 0;
 }
@@ -79,9 +97,10 @@ export default async function LeadsPage({
   const [all, o, gapRows] = await Promise.all([
     allLeads(f),
     overview(),
-    sql`SELECT queue_gap_seconds FROM auto_send`,
+    sql`SELECT queue_gap_seconds, timezone, start_hour, end_hour, weekdays_only FROM auto_send`,
   ]);
   const gapSeconds = Number(gapRows[0]?.queue_gap_seconds ?? 300);
+  const hoursNote = gapRows[0] ? sendingHoursNote(gapRows[0] as SendingHours) : null;
   const counts = Object.fromEntries(TABS.map((t) => [t.view, all.filter((r) => inView(r, t.view)).length]));
   const rows = all.filter((r) => inView(r, f.view));
   const pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
@@ -234,7 +253,7 @@ export default async function LeadsPage({
             ))}
           </div>
           <div className="bulk-send">
-            <BulkSendBar queued={queued} gapSeconds={gapSeconds} />
+            <BulkSendBar queued={queued} gapSeconds={gapSeconds} hoursNote={hoursNote} />
           </div>
           <div className="table-wrap leads-table">
             <table className="data">

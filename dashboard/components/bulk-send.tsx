@@ -41,11 +41,18 @@ export function PickDraft({ draftId, label }: { draftId: number; label: string }
   return <input type="checkbox" name="draft" value={draftId} form={BULK_FORM} aria-label={`Select ${label}`} />;
 }
 
+function setMode(on: boolean) {
+  if (on) document.documentElement.dataset.bulk = "on";
+  else delete document.documentElement.dataset.bulk;
+}
+
 /**
- * The bar above the leads table: how many are picked, how far apart they go out, and a button
- * that queues them. Also says how many are already queued, with a way to cancel them.
+ * The bar above the leads table. "Select to send" turns on select mode: checkboxes show and a
+ * click anywhere on a row ticks it (instead of opening the company). Then pick how far apart the
+ * emails go and queue them. Also says how many are already queued, with a way to cancel them.
  */
-export function BulkSendBar({ queued, gapSeconds }: { queued: number; gapSeconds: number }) {
+export function BulkSendBar({ queued, gapSeconds, hoursNote }: { queued: number; gapSeconds: number; hoursNote: string | null }) {
+  const [selecting, setSelecting] = useState(false);
   const [count, setCount] = useState(0);
   const [gap, setGap] = useState(gapSeconds);
   const every = gap / 60;
@@ -56,14 +63,22 @@ export function BulkSendBar({ queued, gapSeconds }: { queued: number; gapSeconds
     const sync = () => setCount(checked());
     document.addEventListener("change", sync);
     sync();
-    return () => document.removeEventListener("change", sync);
+    return () => {
+      document.removeEventListener("change", sync);
+      setMode(false);
+    };
   }, []);
 
-  // Clear the ticks once a batch is queued.
-  useEffect(() => {
-    if (!result.ok) return;
+  function stopSelecting() {
     document.querySelectorAll<HTMLInputElement>(BOXES).forEach((b) => (b.checked = false));
     document.dispatchEvent(new Event("change"));
+    setMode(false);
+    setSelecting(false);
+  }
+
+  // A queued batch ends select mode.
+  useEffect(() => {
+    if (result.ok) stopSelecting();
   }, [result]);
 
   const last = (result.at ?? 0) >= (cancelResult.at ?? 0) ? result : cancelResult;
@@ -76,27 +91,31 @@ export function BulkSendBar({ queued, gapSeconds }: { queued: number; gapSeconds
         onSubmit={(e) => {
           if ((e.nativeEvent as SubmitEvent).submitter?.dataset.cancel) return; // confirmed on click
           const n = checked();
-          if (!window.confirm(`Send ${n} ${n === 1 ? "email" : "emails"} from your mailbox, one every ${every} minutes?`)) {
+          const when = hoursNote ? `\n\n${hoursNote}` : "";
+          if (!window.confirm(`Send ${n} ${n === 1 ? "email" : "emails"} from your mailbox, one every ${every} minutes?${when}`)) {
             e.preventDefault();
           }
         }}
       >
         <span className="grow">
-          {count ? (
+          {selecting ? (
+            count ? (
+              <>
+                <strong>{count}</strong> selected · click rows to add or remove
+              </>
+            ) : (
+              "Click the rows you want to send"
+            )
+          ) : queued > 0 ? (
             <>
-              <strong>{count}</strong> selected
+              <strong>{queued}</strong> queued, one every {gapSeconds / 60} minutes
+              {hoursNote && <span className="muted"> · {hoursNote}</span>}
             </>
           ) : (
-            "Tick drafts to send several at once"
-          )}
-          {queued > 0 && (
-            <span className="muted">
-              {" "}
-              · {queued} queued, going out one every {gapSeconds / 60} minutes (weekdays, sending hours)
-            </span>
+            <span className="muted">Send several drafts at once, a few minutes apart.</span>
           )}
         </span>
-        {queued > 0 && (
+        {!selecting && queued > 0 && (
           <button className="btn secondary sm" type="submit" formAction={cancel} data-cancel="1" disabled={cancelling}
             onClick={(e) => {
               if (!window.confirm(`Take the ${queued} queued ${queued === 1 ? "email" : "emails"} out of the queue?`)) e.preventDefault();
@@ -104,19 +123,30 @@ export function BulkSendBar({ queued, gapSeconds }: { queued: number; gapSeconds
             Cancel queue
           </button>
         )}
-        <label className="muted" style={{ display: "flex", alignItems: "center", gap: 6 }}>
-          One every
-          <select className="select sm" name="gap" value={gap} onChange={(e) => setGap(Number(e.target.value))}
-            title="Applies to everything queued, including emails already waiting">
-            <option value={120}>2 min</option>
-            <option value={180}>3 min</option>
-            <option value={300}>5 min</option>
-            <option value={600}>10 min</option>
-          </select>
-        </label>
-        <button className="btn sm" type="submit" disabled={pending || count === 0}>
-          {pending ? "Queuing…" : count ? `Send ${count}` : "Send selected"}
-        </button>
+        {selecting ? (
+          <>
+            <button className="btn ghost sm" type="button" onClick={stopSelecting}>
+              Cancel
+            </button>
+            <label className="muted" style={{ display: "flex", alignItems: "center", gap: 6 }}>
+              One every
+              <select className="select sm" name="gap" value={gap} onChange={(e) => setGap(Number(e.target.value))}
+                title="Applies to everything queued, including emails already waiting">
+                <option value={120}>2 min</option>
+                <option value={180}>3 min</option>
+                <option value={300}>5 min</option>
+                <option value={600}>10 min</option>
+              </select>
+            </label>
+            <button className="btn sm" type="submit" disabled={pending || count === 0}>
+              {pending ? "Queuing…" : count ? `Send ${count}` : "Send selected"}
+            </button>
+          </>
+        ) : (
+          <button className="btn sm" type="button" onClick={() => { setMode(true); setSelecting(true); }}>
+            Select to send
+          </button>
+        )}
       </form>
       {last.ok && <div className="banner ok compact" style={{ margin: "0 0 12px" }}>{last.ok}</div>}
       {last.error && <div className="banner warn compact" style={{ margin: "0 0 12px" }}>{last.error}</div>}
