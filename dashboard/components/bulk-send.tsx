@@ -107,7 +107,7 @@ export function BulkSendBar({ queued, gapSeconds }: { queued: number; gapSeconds
             )
           ) : queued > 0 ? (
             <>
-              <strong>{queued}</strong> queued, one every {gapSeconds / 60} minutes
+              <a href="/queue"><strong>{queued}</strong> queued</a>, one every {gapSeconds / 60} minutes
             </>
           ) : (
             <span className="muted">Send several drafts at once, a few minutes apart.</span>

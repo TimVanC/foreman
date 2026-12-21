@@ -2,10 +2,10 @@
 
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
-import { IconMail, IconSearch, IconSend, IconSettings, IconUsers } from "./icons";
+import { IconClock, IconMail, IconSearch, IconSend, IconSettings, IconUsers } from "./icons";
 
 /** Sidebar on desktop; a bottom tab bar on phones (styled in globals.css). */
-export function Nav({ drafts, working }: { drafts: number; working: number }) {
+export function Nav({ drafts, working, queued }: { drafts: number; working: number; queued: number }) {
   const path = usePathname();
   const view = useSearchParams().get("view");
   const leads = (path === "/" && view !== "drafts") || path.startsWith("/company");
@@ -26,6 +26,18 @@ export function Nav({ drafts, working }: { drafts: number; working: number }) {
         </span>
         <span className="long">Drafts to review</span>
         <span className="short">Drafts</span>
+      </Link>
+      <Link href="/queue" className={path.startsWith("/queue") ? "active" : ""}>
+        <span className="nav-icon">
+          <IconClock />
+          {queued > 0 && (
+            <span className="count" title="Emails queued to send">
+              {queued}
+            </span>
+          )}
+        </span>
+        <span className="long">Queue</span>
+        <span className="short">Queue</span>
       </Link>
       <Link href="/sent" className={path.startsWith("/sent") ? "active" : ""}>
         <span className="nav-icon">

@@ -12,10 +12,13 @@ async function counts() {
     SELECT (SELECT count(*) FROM companies
              WHERE status IN ('pending','crawling','extracting','enriching'))::int AS working,
            (SELECT count(*) FROM companies c
-              JOIN LATERAL (SELECT status FROM drafts WHERE company_id = c.id ORDER BY id DESC LIMIT 1) d ON true
-             WHERE c.status = 'done' AND d.status IN ('draft','needs_review'))::int AS drafts`) as {
+              JOIN LATERAL (SELECT status, queued_at FROM drafts WHERE company_id = c.id ORDER BY id DESC LIMIT 1) d ON true
+             WHERE c.status = 'done' AND c.contacted_at IS NULL AND d.status IN ('draft','needs_review')
+               AND d.queued_at IS NULL)::int AS drafts,
+           (SELECT count(*) FROM drafts WHERE queued_at IS NOT NULL AND sent_at IS NULL)::int AS queued`) as {
     working: number;
     drafts: number;
+    queued: number;
   }[];
   return row;
 }
@@ -36,7 +39,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           </div>
         </div>
         <Suspense>
-          <Nav drafts={c.drafts} working={c.working} />
+          <Nav drafts={c.drafts} working={c.working} queued={c.queued} />
         </Suspense>
         <div className="sidebar-foot">
           <span className="avatar">{user.slice(0, 1)}</span>

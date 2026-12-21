@@ -392,3 +392,14 @@ export async function unqueueDrafts(_prev: FormState, _formData: FormData): Prom
   revalidatePath("/", "layout");
   return { ok: `Took ${rows.length} ${rows.length === 1 ? "email" : "emails"} out of the queue.`, at: Date.now() };
 }
+
+/** Queue page: take one draft out of the queue (it goes back to Leads). */
+export async function unqueueDraft(formData: FormData): Promise<void> {
+  await currentUser();
+  const id = Number(formData.get("draftId"));
+  if (!Number.isInteger(id) || id <= 0) return;
+  await sql`
+    UPDATE drafts SET queued_at = NULL
+     WHERE id = ${id} AND queued_at IS NOT NULL AND sent_at IS NULL AND sending_at IS NULL`;
+  revalidatePath("/", "layout");
+}
