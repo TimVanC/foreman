@@ -51,7 +51,7 @@ function setMode(on: boolean) {
  * click anywhere on a row ticks it (instead of opening the company). Then pick how far apart the
  * emails go and queue them. Also says how many are already queued, with a way to cancel them.
  */
-export function BulkSendBar({ queued, gapSeconds, hoursNote }: { queued: number; gapSeconds: number; hoursNote: string | null }) {
+export function BulkSendBar({ queued, gapSeconds }: { queued: number; gapSeconds: number }) {
   const [selecting, setSelecting] = useState(false);
   const [count, setCount] = useState(0);
   const [gap, setGap] = useState(gapSeconds);
@@ -91,8 +91,7 @@ export function BulkSendBar({ queued, gapSeconds, hoursNote }: { queued: number;
         onSubmit={(e) => {
           if ((e.nativeEvent as SubmitEvent).submitter?.dataset.cancel) return; // confirmed on click
           const n = checked();
-          const when = hoursNote ? `\n\n${hoursNote}` : "";
-          if (!window.confirm(`Send ${n} ${n === 1 ? "email" : "emails"} from your mailbox, one every ${every} minutes?${when}`)) {
+          if (!window.confirm(`Send ${n} ${n === 1 ? "email" : "emails"} from your mailbox, one every ${every} minutes, starting within 30 minutes?`)) {
             e.preventDefault();
           }
         }}
@@ -109,7 +108,6 @@ export function BulkSendBar({ queued, gapSeconds, hoursNote }: { queued: number;
           ) : queued > 0 ? (
             <>
               <strong>{queued}</strong> queued, one every {gapSeconds / 60} minutes
-              {hoursNote && <span className="muted"> · {hoursNote}</span>}
             </>
           ) : (
             <span className="muted">Send several drafts at once, a few minutes apart.</span>

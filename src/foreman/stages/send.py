@@ -301,8 +301,8 @@ def send_queued(conn: Conn, *, mailer: Mailer | None = None,
                 monotonic: Callable[[], float] = time.monotonic,
                 budget_seconds: float = QUEUE_RUN_SECONDS) -> QueueStats:
     """Send the drafts people queued in the dashboard, oldest first, one per chosen gap (five
-    minutes unless changed; counting any email from the same mailbox), inside the sending
-    hours. Keeps going for up to `budget_seconds`; the next worker run picks up the rest."""
+    minutes unless changed; counting any email from the same mailbox), at any hour: a person
+    chose them. Keeps going for up to `budget_seconds`; the next worker run picks up the rest."""
     now = now or (lambda: datetime.now(UTC))
     stats = QueueStats()
     started = monotonic()
@@ -347,13 +347,9 @@ def _work_queue(conn: Conn, mailer: Mailer, now: Callable[[], datetime],
         if elapsed >= budget:
             stats.stopped = "run time used up; the next run carries on"
             return
-        hours = conn.execute(
-            "SELECT timezone, start_hour, end_hour, weekdays_only, queue_gap_seconds"
-            " FROM auto_send").fetchone()
-        if hours is None or not in_window(hours, now()):
-            conn.commit()
-            stats.stopped = "outside sending hours"
-            return
+        # A person picked these, so they go out at any hour (unlike automatic sending).
+        cfg = conn.execute("SELECT queue_gap_seconds FROM auto_send").fetchone()
+        conn.commit()
         item = _next_queued(conn)
         conn.commit()
         if item is None:
@@ -376,7 +372,7 @@ def _work_queue(conn: Conn, mailer: Mailer, now: Callable[[], datetime],
             "SELECT extract(epoch FROM %s - max(sent_at)) AS since FROM drafts"
             " WHERE lower(sent_from) = lower(%s)", (now(), sender["from_address"])).fetchone()
         conn.commit()
-        gap = max(MIN_QUEUE_GAP_SECONDS, hours["queue_gap_seconds"] or QUEUE_GAP_SECONDS)
+        gap = max(MIN_QUEUE_GAP_SECONDS, (cfg or {}).get("queue_gap_seconds") or QUEUE_GAP_SECONDS)
         wait = 0.0 if last["since"] is None else gap - float(last["since"])
         if wait > 0:
             if elapsed + wait > budget:

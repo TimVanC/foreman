@@ -374,14 +374,12 @@ def test_queue_waits_for_the_gap_after_any_email_from_the_mailbox(conn):
     assert stats.sent == 1 and elapsed == 180  # sent by hand two minutes earlier
 
 
-def test_queue_only_inside_sending_hours(conn):
-    turn_on(conn)
+def test_queue_sends_outside_sending_hours(conn):
+    turn_on(conn)  # automatic sending keeps its hours; drafts picked by hand don't
     queue_up(conn, lead(conn, 1))
     mailer = FakeMailer()
     stats, _ = drain(conn, mailer, start=FRIDAY_8PM)
-    assert stats.sent == 0 and stats.stopped == "outside sending hours"
-    assert conn.execute("SELECT count(*) AS n FROM drafts WHERE queued_at IS NOT NULL"
-                        ).fetchone()["n"] == 1
+    assert stats.sent == 1 and stats.stopped == "nothing queued"
 
 
 def test_queue_takes_out_what_must_not_be_sent(conn):

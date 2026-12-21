@@ -373,7 +373,7 @@ export async function queueDrafts(_prev: FormState, formData: FormData): Promise
   const every = gap / 60;
   const minutes = Math.max(0, queued - 1) * every;
   const ok = queued
-    ? `Queued ${queued} ${queued === 1 ? "email" : "emails"}: one goes out every ${every} minutes during sending hours` +
+    ? `Queued ${queued} ${queued === 1 ? "email" : "emails"}: the first goes out within 30 minutes, then one every ${every} minutes` +
       (queued > 1 ? ` (about ${minutes} minutes for all of them)` : "") + "."
     : undefined;
   const error = skipped.length
